@@ -1,0 +1,2135 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+}
+
+model Company {
+  id String @id @default(uuid())
+  name String
+  address String
+  phone String
+  email String
+  gstin String?
+  logoPath String?
+  financialYearStart Int @default(4)
+  currency String @default("INR")
+  timezone String @default("Asia/Kolkata")
+  preferences Json @default("{}")
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  users User[]
+  branches Branch[]
+  roles Role[]
+  masters MasterRecord[]
+  customers Customer[]
+  transporters Transporter[]
+  vehicles Vehicle[]
+  drivers Driver[]
+  documents Document[]
+  audit AuditEvent[]
+  sessions Session[]
+  resets PasswordReset[]
+  documentSequences DocumentSequence[]
+  enquiries Enquiry[]
+  rateCards FreightRateCard[]
+  contracts FreightContract[]
+  quotations Quotation[]
+  bookings Booking[]
+  consignments Consignment[]
+  lorryReceipts LorryReceipt[]
+  activities RecordActivity[]
+  trips Trip[]
+  tripChallans TripChallan[]
+  trackingEvents TrackingEvent[]
+  trackingIntegrations TrackingIntegration[]
+  deliveries DeliveryRecord[]
+  incidents OperationalIncident[]
+  returnMovements ReturnMovement[]
+  idempotencyKeys IdempotencyKey[]
+  cashBankAccounts CashBankAccount[]
+  ledgerAccounts LedgerAccount[]
+  financialPeriods FinancialPeriod[]
+  journalEntries JournalEntry[]
+  tripExpenses TripExpense[]
+  driverAdvances DriverAdvance[]
+  driverSettlements DriverSettlement[]
+  vehicleHireAgreements VehicleHireAgreement[]
+  vendorBills VendorBill[]
+  freightInvoices FreightInvoice[]
+  paymentTransactions PaymentTransaction[]
+  workshops Workshop[]
+  maintenanceSchedules MaintenanceSchedule[]
+  maintenanceWorkOrders MaintenanceWorkOrder[]
+  complianceRules ComplianceRule[]
+  documentAccessLogs DocumentAccessLog[]
+  notificationTemplates NotificationTemplate[]
+  notificationRules NotificationRule[]
+  notificationPreferences NotificationPreference[]
+  inAppNotifications InAppNotification[]
+  notificationOutbox NotificationOutbox[]
+  integrationConfigs IntegrationConfig[]
+  integrationEventLogs IntegrationEventLog[]
+  importJobs ImportJob[]
+}
+model User {
+  id String @id @default(uuid())
+  companyId String?
+  company Company? @relation(fields:[companyId], references:[id])
+  email String @unique
+  name String
+  passwordHash String
+  platformAdmin Boolean @default(false)
+  active Boolean @default(true)
+  roleId String?
+  role Role? @relation(fields:[roleId], references:[id])
+  branches UserBranch[]
+  sessions Session[]
+  resets PasswordReset[]
+  assignedEnquiries Enquiry[] @relation("EnquiryAssignee")
+  notificationPreferences NotificationPreference[]
+  inAppNotifications InAppNotification[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([companyId, active])
+}
+model Role {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId], references:[id])
+  name String
+  permissions String[]
+  system Boolean @default(false)
+  users User[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,name])
+}
+model Session {
+  id String @id @default(uuid())
+  companyId String?
+  company Company? @relation(fields:[companyId],references:[id])
+  userId String
+  user User @relation(fields:[userId],references:[id])
+  tokenHash String @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  ip String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  @@index([userId,expiresAt])
+}
+model PasswordReset {
+  id String @id @default(uuid())
+  companyId String?
+  company Company? @relation(fields:[companyId],references:[id])
+  userId String
+  user User @relation(fields:[userId],references:[id])
+  tokenHash String @unique
+  expiresAt DateTime
+  usedAt DateTime?
+  createdAt DateTime @default(now())
+}
+model Branch {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  code String
+  name String
+  address String
+  city String?
+  state String?
+  pinCode String
+  phone String?
+  email String?
+  managerId String?
+  settings Json @default("{}")
+  active Boolean @default(true)
+  users UserBranch[]
+  customers Customer[]
+  transporters Transporter[]
+  vehicles Vehicle[]
+  drivers Driver[]
+  documentSequences DocumentSequence[]
+  enquiries Enquiry[]
+  rateCards FreightRateCard[]
+  contracts FreightContract[]
+  quotations Quotation[]
+  bookings Booking[]
+  consignments Consignment[]
+  lorryReceipts LorryReceipt[]
+  trips Trip[]
+  deliveries DeliveryRecord[]
+  incidents OperationalIncident[]
+  returnMovements ReturnMovement[]
+  cashBankAccounts CashBankAccount[]
+  tripExpenses TripExpense[]
+  driverAdvances DriverAdvance[]
+  driverSettlements DriverSettlement[]
+  vendorBills VendorBill[]
+  freightInvoices FreightInvoice[]
+  paymentTransactions PaymentTransaction[]
+  workshops Workshop[]
+  maintenanceSchedules MaintenanceSchedule[]
+  maintenanceWorkOrders MaintenanceWorkOrder[]
+  documents Document[]
+  inAppNotifications InAppNotification[]
+  notificationOutbox NotificationOutbox[]
+  importJobs ImportJob[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,code])
+  @@index([companyId,active])
+}
+model UserBranch {
+  userId String
+  branchId String
+  user User @relation(fields:[userId],references:[id])
+  branch Branch @relation(fields:[branchId],references:[id])
+  @@id([userId,branchId])
+}
+model MasterRecord {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  type String
+  code String
+  name String
+  metadata Json @default("{}")
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,type,code])
+  @@index([companyId,type,active])
+}
+model Customer {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String?
+  branch Branch? @relation(fields:[branchId],references:[id])
+  code String
+  legalName String
+  displayName String
+  category String
+  gstin String?
+  taxInfo String?
+  phone String?
+  email String?
+  creditLimit Decimal? @db.Decimal(16,2)
+  creditDays Int?
+  paymentTerms String?
+  notes String?
+  active Boolean @default(true)
+  contacts CustomerContact[]
+  addresses CustomerAddress[]
+  enquiries Enquiry[]
+  rateCards FreightRateCard[]
+  contracts FreightContract[]
+  quotations Quotation[]
+  bookings Booking[]
+  consignments Consignment[]
+  freightInvoices FreightInvoice[]
+  paymentTransactions PaymentTransaction[]
+  documents Document[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,code])
+  @@index([companyId,branchId,active])
+}
+model CustomerContact {
+  id String @id @default(uuid())
+  customerId String
+  customer Customer @relation(fields:[customerId],references:[id])
+  name String
+  phone String?
+  email String?
+  designation String?
+}
+model CustomerAddress {
+  id String @id @default(uuid())
+  customerId String
+  customer Customer @relation(fields:[customerId],references:[id])
+  type String
+  line1 String
+  line2 String?
+  city String
+  state String
+  pinCode String
+}
+model Transporter {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String?
+  branch Branch? @relation(fields:[branchId],references:[id])
+  code String
+  category String
+  legalName String
+  phone String?
+  email String?
+  address String?
+  gstin String?
+  pan String?
+  paymentInfo String?
+  coverage String[]
+  vehicleCategories String[]
+  paymentTerms String?
+  active Boolean @default(true)
+  vehicles Vehicle[]
+  drivers Driver[]
+  documents Document[]
+  rateCards FreightRateCard[]
+  contracts FreightContract[]
+  trips Trip[]
+  incidents OperationalIncident[]
+  tripExpenses TripExpense[]
+  vehicleHireAgreements VehicleHireAgreement[]
+  vendorBills VendorBill[]
+  paymentTransactions PaymentTransaction[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,code])
+  @@index([companyId,branchId,active])
+}
+model Vehicle {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String?
+  branch Branch? @relation(fields:[branchId],references:[id])
+  transporterId String?
+  transporter Transporter? @relation(fields:[transporterId],references:[id])
+  registrationNumber String
+  vehicleType String
+  manufacturer String?
+  model String?
+  manufacturingYear Int?
+  bodyType String?
+  loadCapacity Decimal? @db.Decimal(12,3)
+  dimensions String?
+  fuelType String?
+  odometer Int?
+  operatingHours Decimal? @db.Decimal(12,2)
+  ownershipType String
+  status String @default("AVAILABLE")
+  maintenanceBlocked Boolean @default(false)
+  active Boolean @default(true)
+  drivers Driver[]
+  assignments VehicleDriverAssignment[]
+  documents Document[]
+  trips Trip[]
+  tripAssignments TripVehicleAssignment[]
+  incidents OperationalIncident[]
+  tripExpenses TripExpense[]
+  vehicleHireAgreements VehicleHireAgreement[]
+  maintenanceSchedules MaintenanceSchedule[]
+  maintenanceWorkOrders MaintenanceWorkOrder[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,registrationNumber])
+  @@index([companyId,branchId,status])
+}
+model Driver {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String?
+  branch Branch? @relation(fields:[branchId],references:[id])
+  transporterId String?
+  transporter Transporter? @relation(fields:[transporterId],references:[id])
+  vehicleId String?
+  vehicle Vehicle? @relation(fields:[vehicleId],references:[id])
+  code String
+  name String
+  phone String
+  address String?
+  emergencyContact String?
+  employmentType String
+  licenceNumber String
+  licenceCategories String[]
+  licenceExpiry DateTime?
+  joiningDate DateTime?
+  status String @default("AVAILABLE")
+  active Boolean @default(true)
+  assignments VehicleDriverAssignment[]
+  documents Document[]
+  trips Trip[]
+  tripAssignments TripDriverAssignment[]
+  incidents OperationalIncident[]
+  tripExpenses TripExpense[]
+  driverAdvances DriverAdvance[]
+  driverSettlements DriverSettlement[]
+  paymentTransactions PaymentTransaction[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,code])
+  @@unique([companyId,licenceNumber])
+  @@index([companyId,branchId,status])
+}
+model VehicleDriverAssignment {
+  id String @id @default(uuid())
+  vehicleId String
+  vehicle Vehicle @relation(fields:[vehicleId],references:[id])
+  driverId String
+  driver Driver @relation(fields:[driverId],references:[id])
+  startedAt DateTime @default(now())
+  endedAt DateTime?
+  @@index([driverId,endedAt])
+}
+model Document {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String?
+  branch Branch? @relation(fields:[branchId],references:[id])
+  customerId String?
+  customer Customer? @relation(fields:[customerId],references:[id])
+  vehicleId String?
+  vehicle Vehicle? @relation(fields:[vehicleId],references:[id])
+  driverId String?
+  driver Driver? @relation(fields:[driverId],references:[id])
+  transporterId String?
+  transporter Transporter? @relation(fields:[transporterId],references:[id])
+  tripId String?
+  trip Trip? @relation(fields:[tripId],references:[id])
+  bookingId String?
+  booking Booking? @relation(fields:[bookingId],references:[id])
+  quotationId String?
+  quotation Quotation? @relation(fields:[quotationId],references:[id])
+  consignmentId String?
+  consignment Consignment? @relation(fields:[consignmentId],references:[id])
+  lorryReceiptId String?
+  lorryReceipt LorryReceipt? @relation(fields:[lorryReceiptId],references:[id])
+  deliveryId String?
+  delivery DeliveryRecord? @relation(fields:[deliveryId],references:[id])
+  incidentId String?
+  incident OperationalIncident? @relation(fields:[incidentId],references:[id])
+  expenseId String?
+  expense TripExpense? @relation(fields:[expenseId],references:[id])
+  vendorBillId String?
+  vendorBill VendorBill? @relation(fields:[vendorBillId],references:[id])
+  invoiceId String?
+  invoice FreightInvoice? @relation(fields:[invoiceId],references:[id])
+  maintenanceWorkOrderId String?
+  maintenanceWorkOrder MaintenanceWorkOrder? @relation(fields:[maintenanceWorkOrderId],references:[id])
+  category String?
+  scanStatus String @default("NOT_SCANNED")
+  quarantined Boolean @default(false)
+  quarantineReason String?
+  type String
+  referenceNumber String?
+  issuingAuthority String?
+  issueDate DateTime?
+  financialYear String?
+  versionNumber Int @default(1)
+  parentDocumentId String?
+  isLatestVersion Boolean @default(true)
+  verificationStatus String @default("UNVERIFIED")
+  verificationSource String @default("INTERNAL")
+  verifiedById String?
+  verifiedAt DateTime?
+  verificationNotes String?
+  storageProvider String @default("LOCAL")
+  fileSize Int @default(0)
+  sha256 String?
+  originalName String
+  mimeType String
+  storagePath String
+  expiryDate DateTime?
+  retentionUntil DateTime?
+  archivedAt DateTime?
+  archivedById String?
+  tags String[] @default([])
+  uploadedById String?
+  uploadedAt DateTime @default(now())
+  accessLogs DocumentAccessLog[]
+  @@index([companyId,expiryDate])
+  @@index([companyId,deliveryId])
+  @@index([companyId,tripId])
+  @@index([companyId,branchId,isLatestVersion])
+  @@index([companyId,verificationStatus])
+  @@index([companyId,type,isLatestVersion])
+}
+model AuditEvent {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  actorId String?
+  action String
+  entity String
+  entityId String
+  detail Json @default("{}")
+  createdAt DateTime @default(now())
+  @@index([companyId,createdAt])
+}
+
+model DocumentSequence {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String?
+  branch Branch? @relation(fields:[branchId],references:[id])
+  branchKey String @default("COMPANY")
+  docType String
+  financialYear String
+  prefix String
+  suffix String?
+  padding Int @default(4)
+  nextNumber Int @default(1)
+  terminology String?
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,branchKey,docType,financialYear])
+  @@index([companyId,docType,active])
+}
+
+model Enquiry {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  branch Branch @relation(fields:[branchId],references:[id])
+  enquiryNumber String
+  customerId String?
+  customer Customer? @relation(fields:[customerId],references:[id])
+  customerName String
+  contactPerson String
+  contactPhone String?
+  contactEmail String?
+  enquiryDate DateTime @default(now())
+  source String
+  assignedToId String?
+  assignedTo User? @relation("EnquiryAssignee", fields:[assignedToId],references:[id])
+  pickupAddress String
+  pickupCity String
+  pickupState String?
+  pickupPinCode String?
+  deliveryAddress String
+  deliveryCity String
+  deliveryState String?
+  deliveryPinCode String?
+  routeCode String?
+  expectedPickupDate DateTime?
+  expectedDeliveryDate DateTime?
+  pickupWindowStart String?
+  pickupWindowEnd String?
+  deliveryWindowStart String?
+  deliveryWindowEnd String?
+  serviceType String
+  loadType String
+  goodsCategory String?
+  cargoDescription String
+  totalPackages Int @default(1)
+  actualWeight Decimal @db.Decimal(12,3)
+  chargeableWeight Decimal @db.Decimal(12,3)
+  dimensions String?
+  requiredVehicleType String?
+  specialHandling String?
+  customerNotes String?
+  followUpDate DateTime?
+  followUpNotes String?
+  status String @default("NEW")
+  rejectionReason String?
+  cancellationReason String?
+  createdById String?
+  items EnquiryItem[]
+  quotations Quotation[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,enquiryNumber])
+  @@index([companyId,branchId,status])
+  @@index([companyId,enquiryDate])
+  @@index([companyId,followUpDate])
+}
+
+model EnquiryItem {
+  id String @id @default(uuid())
+  enquiryId String
+  enquiry Enquiry @relation(fields:[enquiryId],references:[id],onDelete:Cascade)
+  description String
+  goodsCategory String?
+  packagingType String?
+  packageCount Int @default(1)
+  actualWeight Decimal @db.Decimal(12,3)
+  chargeableWeight Decimal @db.Decimal(12,3)
+  dimensions String?
+  declaredValue Decimal? @db.Decimal(16,2)
+  specialHandling String?
+}
+
+model FreightRateCard {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String?
+  branch Branch? @relation(fields:[branchId],references:[id])
+  code String
+  name String
+  rateScope String
+  side String
+  customerId String?
+  customer Customer? @relation(fields:[customerId],references:[id])
+  transporterId String?
+  transporter Transporter? @relation(fields:[transporterId],references:[id])
+  originCity String
+  destinationCity String
+  routeCode String?
+  vehicleCategory String?
+  serviceType String @default("ALL")
+  pricingMethod String
+  baseRate Decimal @db.Decimal(14,4)
+  minimumFreight Decimal @default(0) @db.Decimal(16,2)
+  minimumChargeableWeight Decimal @default(0) @db.Decimal(12,3)
+  additionalStopCharge Decimal @default(0) @db.Decimal(16,2)
+  loadingCharge Decimal @default(0) @db.Decimal(16,2)
+  unloadingCharge Decimal @default(0) @db.Decimal(16,2)
+  detentionChargePerDay Decimal @default(0) @db.Decimal(16,2)
+  fuelSurchargePct Decimal @default(0) @db.Decimal(6,2)
+  tollCharge Decimal @default(0) @db.Decimal(16,2)
+  handlingCharge Decimal @default(0) @db.Decimal(16,2)
+  discountPct Decimal @default(0) @db.Decimal(6,2)
+  otherCharges Json @default("[]")
+  effectiveFrom DateTime
+  effectiveTo DateTime?
+  paymentTerms String?
+  billingConditions String?
+  approvalStatus String @default("DRAFT")
+  approvedById String?
+  approvedAt DateTime?
+  active Boolean @default(true)
+  rules FreightRateRule[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,code])
+  @@index([companyId,side,active])
+  @@index([companyId,originCity,destinationCity])
+}
+
+model FreightRateRule {
+  id String @id @default(uuid())
+  rateCardId String
+  rateCard FreightRateCard @relation(fields:[rateCardId],references:[id],onDelete:Cascade)
+  ruleType String
+  minValue Decimal @db.Decimal(12,3)
+  maxValue Decimal? @db.Decimal(12,3)
+  rate Decimal @db.Decimal(14,4)
+  isFlat Boolean @default(false)
+  chargeName String?
+  sortOrder Int @default(0)
+  @@index([rateCardId,sortOrder])
+}
+
+model FreightContract {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String?
+  branch Branch? @relation(fields:[branchId],references:[id])
+  contractNumber String
+  title String
+  side String
+  customerId String?
+  customer Customer? @relation(fields:[customerId],references:[id])
+  transporterId String?
+  transporter Transporter? @relation(fields:[transporterId],references:[id])
+  currentVersion Int @default(1)
+  effectiveFrom DateTime
+  effectiveTo DateTime
+  paymentTerms String?
+  billingConditions String?
+  approvalStatus String @default("DRAFT")
+  approvedById String?
+  approvedAt DateTime?
+  active Boolean @default(true)
+  versions FreightContractVersion[]
+  quotations Quotation[]
+  bookings Booking[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,contractNumber])
+  @@index([companyId,side,active])
+}
+
+model FreightContractVersion {
+  id String @id @default(uuid())
+  contractId String
+  contract FreightContract @relation(fields:[contractId],references:[id],onDelete:Cascade)
+  versionNumber Int
+  effectiveFrom DateTime
+  effectiveTo DateTime
+  termsSnapshot Json @default("{}")
+  rateCardIds String[]
+  rateRulesSnapshot Json @default("[]")
+  changeNotes String?
+  createdById String?
+  createdAt DateTime @default(now())
+  @@unique([contractId,versionNumber])
+}
+
+model Quotation {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  branch Branch @relation(fields:[branchId],references:[id])
+  quotationNumber String
+  enquiryId String?
+  enquiry Enquiry? @relation(fields:[enquiryId],references:[id])
+  customerId String
+  customer Customer @relation(fields:[customerId],references:[id])
+  contractId String?
+  contract FreightContract? @relation(fields:[contractId],references:[id])
+  rateCardId String?
+  purchaseRateCardId String?
+  versionNumber Int @default(1)
+  issueDate DateTime @default(now())
+  validUntil DateTime
+  originAddress String
+  originCity String
+  destinationAddress String
+  destinationCity String
+  serviceType String
+  loadType String
+  requiredVehicleType String?
+  distanceKm Decimal? @db.Decimal(10,2)
+  stopsCount Int @default(0)
+  currency String @default("INR")
+  baseFreight Decimal @db.Decimal(16,2)
+  additionalChargesTotal Decimal @default(0) @db.Decimal(16,2)
+  discountAmount Decimal @default(0) @db.Decimal(16,2)
+  taxableAmount Decimal @db.Decimal(16,2)
+  taxProfileCode String?
+  taxRatePct Decimal @default(0) @db.Decimal(6,2)
+  taxAmount Decimal @default(0) @db.Decimal(16,2)
+  totalAmount Decimal @db.Decimal(16,2)
+  chargeBreakdown Json @default("[]")
+  estimatedTransporterCost Decimal? @db.Decimal(16,2)
+  estimatedDirectExpenses Decimal? @db.Decimal(16,2)
+  estimatedGrossProfit Decimal? @db.Decimal(16,2)
+  estimatedMarginPct Decimal? @db.Decimal(6,2)
+  hasPricingOverride Boolean @default(false)
+  requiresApproval Boolean @default(false)
+  approvalReason String?
+  approvedById String?
+  approvedAt DateTime?
+  paymentTerms String?
+  operationalConditions String?
+  signatoryName String?
+  signatoryDesignation String?
+  customerSnapshot Json @default("{}")
+  rateSnapshot Json @default("{}")
+  status String @default("DRAFT")
+  rejectionReason String?
+  cancellationReason String?
+  createdById String?
+  items QuotationItem[]
+  versions QuotationVersion[]
+  shareLogs QuotationShareLog[]
+  booking Booking?
+  documents Document[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,quotationNumber])
+  @@index([companyId,branchId,status])
+  @@index([companyId,customerId])
+}
+
+model QuotationItem {
+  id String @id @default(uuid())
+  quotationId String
+  quotation Quotation @relation(fields:[quotationId],references:[id],onDelete:Cascade)
+  description String
+  goodsCategory String?
+  packagingType String?
+  packageCount Int @default(1)
+  actualWeight Decimal @db.Decimal(12,3)
+  chargeableWeight Decimal @db.Decimal(12,3)
+  dimensions String?
+  declaredValue Decimal? @db.Decimal(16,2)
+}
+
+model QuotationVersion {
+  id String @id @default(uuid())
+  quotationId String
+  quotation Quotation @relation(fields:[quotationId],references:[id],onDelete:Cascade)
+  versionNumber Int
+  snapshot Json
+  changeSummary String?
+  createdById String?
+  createdAt DateTime @default(now())
+  @@unique([quotationId,versionNumber])
+}
+
+model QuotationShareLog {
+  id String @id @default(uuid())
+  quotationId String
+  quotation Quotation @relation(fields:[quotationId],references:[id],onDelete:Cascade)
+  channel String
+  recipient String
+  deliveryStatus String @default("RECORDED_EXTERNALLY")
+  notes String?
+  sharedById String?
+  sharedAt DateTime @default(now())
+  @@index([quotationId,sharedAt])
+}
+
+model Booking {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  branch Branch @relation(fields:[branchId],references:[id])
+  bookingNumber String
+  bookingDate DateTime @default(now())
+  customerId String
+  customer Customer @relation(fields:[customerId],references:[id])
+  quotationId String? @unique
+  quotation Quotation? @relation(fields:[quotationId],references:[id])
+  contractId String?
+  contract FreightContract? @relation(fields:[contractId],references:[id])
+  rateCardId String?
+  customerPoNumber String?
+  transportMode String @default("ROAD")
+  serviceCategory String
+  loadType String
+  pickupAddress String
+  pickupCity String
+  pickupState String?
+  pickupPinCode String?
+  pickupContactName String?
+  pickupContactPhone String?
+  deliveryAddress String
+  deliveryCity String
+  deliveryState String?
+  deliveryPinCode String?
+  deliveryContactName String?
+  deliveryContactPhone String?
+  requestedVehicleType String?
+  scheduledPickupDate DateTime?
+  expectedDeliveryDate DateTime?
+  totalPackages Int @default(1)
+  actualWeight Decimal @db.Decimal(12,3)
+  chargeableWeight Decimal @db.Decimal(12,3)
+  baseFreight Decimal @db.Decimal(16,2)
+  additionalChargesTotal Decimal @default(0) @db.Decimal(16,2)
+  discountAmount Decimal @default(0) @db.Decimal(16,2)
+  taxAmount Decimal @default(0) @db.Decimal(16,2)
+  totalFreight Decimal @db.Decimal(16,2)
+  paymentTerms String?
+  specialInstructions String?
+  creditCheckStatus String @default("NOT_APPLICABLE")
+  creditWarningNote String?
+  customerSnapshot Json @default("{}")
+  rateSnapshot Json @default("{}")
+  status String @default("DRAFT")
+  readyForDispatch Boolean @default(false)
+  holdReason String?
+  cancellationReason String?
+  amendmentCount Int @default(0)
+  createdById String?
+  confirmedById String?
+  confirmedAt DateTime?
+  charges BookingCharge[]
+  consignments Consignment[]
+  lorryReceipts LorryReceipt[]
+  incidents OperationalIncident[]
+  returnMovements ReturnMovement[]
+  documents Document[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,bookingNumber])
+  @@index([companyId,branchId,status])
+  @@index([companyId,readyForDispatch])
+}
+
+model BookingCharge {
+  id String @id @default(uuid())
+  bookingId String
+  booking Booking @relation(fields:[bookingId],references:[id],onDelete:Cascade)
+  chargeType String
+  description String
+  amount Decimal @db.Decimal(16,2)
+  isTaxable Boolean @default(true)
+}
+
+model Consignment {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  branch Branch @relation(fields:[branchId],references:[id])
+  consignmentNumber String
+  bookingId String
+  booking Booking @relation(fields:[bookingId],references:[id])
+  customerId String
+  customer Customer @relation(fields:[customerId],references:[id])
+  consignorName String
+  consignorPhone String?
+  consignorGstin String?
+  consignorAddress String
+  consigneeName String
+  consigneePhone String?
+  consigneeGstin String?
+  consigneeAddress String
+  originCity String
+  originAddress String
+  destinationCity String
+  destinationAddress String
+  goodsDescription String
+  packagingType String?
+  packageCount Int @default(1)
+  actualWeight Decimal @db.Decimal(12,3)
+  chargeableWeight Decimal @db.Decimal(12,3)
+  declaredValue Decimal? @db.Decimal(16,2)
+  customerInvoiceNumber String?
+  customerInvoiceDate DateTime?
+  ewayBillNumber String?
+  ewayBillExpiry DateTime?
+  freightPaymentMode String
+  freightAmount Decimal @default(0) @db.Decimal(16,2)
+  handlingInstructions String?
+  status String @default("DRAFT")
+  tripId String?
+  createdById String?
+  items ConsignmentItem[]
+  lorryReceipts LorryReceipt[]
+  tripLegs TripConsignment[]
+  deliveries DeliveryRecord[]
+  incidents OperationalIncident[]
+  returnMovements ReturnMovement[]
+  documents Document[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,consignmentNumber])
+  @@index([companyId,branchId,status])
+  @@index([companyId,bookingId])
+  @@index([companyId,customerId])
+}
+
+model ConsignmentItem {
+  id String @id @default(uuid())
+  consignmentId String
+  consignment Consignment @relation(fields:[consignmentId],references:[id],onDelete:Cascade)
+  description String
+  goodsCategory String?
+  packagingType String?
+  packageCount Int @default(1)
+  actualWeight Decimal @db.Decimal(12,3)
+  chargeableWeight Decimal @db.Decimal(12,3)
+  declaredValue Decimal? @db.Decimal(16,2)
+  invoiceNumber String?
+  ewayBillNumber String?
+}
+
+model LorryReceipt {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  branch Branch @relation(fields:[branchId],references:[id])
+  lrNumber String
+  terminology String @default("LR")
+  lrDate DateTime @default(now())
+  consignmentId String
+  consignment Consignment @relation(fields:[consignmentId],references:[id])
+  bookingId String
+  booking Booking @relation(fields:[bookingId],references:[id])
+  versionNumber Int @default(1)
+  status String @default("DRAFT")
+  freightPaymentMode String
+  vehicleNumber String?
+  driverName String?
+  driverPhone String?
+  documentSnapshot Json @default("{}")
+  copyTypes String[] @default(["CONSIGNOR","CONSIGNEE","TRANSPORTER","DRIVER"])
+  amendmentReason String?
+  cancellationReason String?
+  issuedById String?
+  issuedAt DateTime?
+  createdById String?
+  versions LorryReceiptVersion[]
+  documents Document[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,lrNumber])
+  @@index([companyId,branchId,status])
+  @@index([companyId,consignmentId])
+}
+
+model LorryReceiptVersion {
+  id String @id @default(uuid())
+  lorryReceiptId String
+  lorryReceipt LorryReceipt @relation(fields:[lorryReceiptId],references:[id],onDelete:Cascade)
+  versionNumber Int
+  status String
+  snapshot Json
+  reason String?
+  createdById String?
+  createdAt DateTime @default(now())
+  @@unique([lorryReceiptId,versionNumber])
+}
+
+model RecordActivity {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  entityType String
+  entityId String
+  action String
+  fromStatus String?
+  toStatus String?
+  note String?
+  metadata Json @default("{}")
+  actorId String?
+  actorName String?
+  createdAt DateTime @default(now())
+  @@index([companyId,entityType,entityId,createdAt])
+}
+
+model Trip {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  branch Branch @relation(fields:[branchId],references:[id])
+  tripNumber String
+  tripType String @default("FTL")
+  serviceMode String @default("OWNED")
+  status String @default("DRAFT")
+  vehicleId String?
+  vehicle Vehicle? @relation(fields:[vehicleId],references:[id])
+  driverId String?
+  driver Driver? @relation(fields:[driverId],references:[id])
+  transporterId String?
+  transporter Transporter? @relation(fields:[transporterId],references:[id])
+  hiredRateCardId String?
+  hiredContractId String?
+  agreedHireFreight Decimal? @db.Decimal(16,2)
+  originCity String
+  originAddress String
+  destinationCity String
+  destinationAddress String
+  plannedDepartureAt DateTime
+  plannedArrivalAt DateTime
+  actualDepartureAt DateTime?
+  actualArrivalAt DateTime?
+  estimatedDistanceKm Decimal? @db.Decimal(10,2)
+  vehicleCapacityKg Decimal? @db.Decimal(12,3)
+  plannedWeightKg Decimal @default(0) @db.Decimal(12,3)
+  loadedWeightKg Decimal @default(0) @db.Decimal(12,3)
+  operationalInstructions String?
+  loadingDate DateTime?
+  loadingSupervisor String?
+  sealNumber String?
+  vehicleInspectionPassed Boolean @default(false)
+  vehicleInspectionNotes String?
+  checklist Json @default("[]")
+  checklistCompleted Boolean @default(false)
+  dispatchOdometer Int?
+  dispatchedById String?
+  dispatchRemarks String?
+  lastReportedLocation String?
+  lastReportedAt DateTime?
+  lastLatitude Decimal? @db.Decimal(10,7)
+  lastLongitude Decimal? @db.Decimal(10,7)
+  lastLocationSource String?
+  reportedEta DateTime?
+  isDelayed Boolean @default(false)
+  delayReason String?
+  completedAt DateTime?
+  completedById String?
+  cancellationType String?
+  cancellationReason String?
+  cancelledById String?
+  cancelledAt DateTime?
+  financialSettlementStatus String @default("PENDING")
+  financialClosedAt DateTime?
+  financialClosedById String?
+  financialClosureNotes String?
+  ptlAllocationMethod String @default("WEIGHT")
+  createdById String?
+  stops TripStop[]
+  consignments TripConsignment[]
+  vehicleAssignments TripVehicleAssignment[]
+  driverAssignments TripDriverAssignment[]
+  challans TripChallan[]
+  trackingEvents TrackingEvent[]
+  deliveries DeliveryRecord[]
+  incidents OperationalIncident[]
+  documents Document[]
+  returnMovements ReturnMovement[]
+  expenses TripExpense[]
+  driverAdvances DriverAdvance[]
+  driverSettlements DriverSettlement[]
+  hireAgreement VehicleHireAgreement?
+  vendorBillLines VendorBillLine[]
+  invoiceLines FreightInvoiceLine[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,tripNumber])
+  @@index([companyId,branchId,status])
+  @@index([companyId,vehicleId,status])
+  @@index([companyId,driverId,status])
+}
+
+model TripStop {
+  id String @id @default(uuid())
+  tripId String
+  trip Trip @relation(fields:[tripId],references:[id],onDelete:Cascade)
+  sequenceOrder Int
+  stopType String
+  locationName String
+  city String
+  address String
+  contactName String?
+  contactPhone String?
+  plannedArrivalAt DateTime?
+  plannedDepartureAt DateTime?
+  actualArrivalAt DateTime?
+  actualDepartureAt DateTime?
+  status String @default("PENDING")
+  remarks String?
+  deliveries DeliveryRecord[]
+  incidents OperationalIncident[]
+  @@unique([tripId,sequenceOrder])
+  @@index([tripId,status])
+}
+
+model TripConsignment {
+  id String @id @default(uuid())
+  companyId String
+  tripId String
+  trip Trip @relation(fields:[tripId],references:[id],onDelete:Cascade)
+  consignmentId String
+  consignment Consignment @relation(fields:[consignmentId],references:[id])
+  legNumber Int @default(1)
+  pickupStopId String?
+  deliveryStopId String?
+  status String @default("PLANNED")
+  plannedPackages Int @default(1)
+  plannedWeightKg Decimal @db.Decimal(12,3)
+  loadedPackages Int?
+  loadedWeightKg Decimal? @db.Decimal(12,3)
+  shortagePackages Int @default(0)
+  damagedPackages Int @default(0)
+  loadingRemarks String?
+  loadedAt DateTime?
+  loadedBy String?
+  sealNumber String?
+  transferredFromLegId String?
+  transferReason String?
+  deliveries DeliveryRecord[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([tripId,consignmentId,legNumber])
+  @@index([companyId,consignmentId,status])
+  @@index([companyId,tripId,status])
+}
+
+model TripVehicleAssignment {
+  id String @id @default(uuid())
+  companyId String
+  tripId String
+  trip Trip @relation(fields:[tripId],references:[id],onDelete:Cascade)
+  vehicleId String
+  vehicle Vehicle @relation(fields:[vehicleId],references:[id])
+  transporterId String?
+  assignedAt DateTime @default(now())
+  endedAt DateTime?
+  reason String?
+  assignedById String?
+  isActive Boolean @default(true)
+  @@index([companyId,vehicleId,isActive])
+  @@index([tripId,assignedAt])
+}
+
+model TripDriverAssignment {
+  id String @id @default(uuid())
+  companyId String
+  tripId String
+  trip Trip @relation(fields:[tripId],references:[id],onDelete:Cascade)
+  driverId String
+  driver Driver @relation(fields:[driverId],references:[id])
+  assignedAt DateTime @default(now())
+  endedAt DateTime?
+  reason String?
+  assignedById String?
+  isActive Boolean @default(true)
+  @@index([companyId,driverId,isActive])
+  @@index([tripId,assignedAt])
+}
+
+model TripChallan {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  tripId String
+  trip Trip @relation(fields:[tripId],references:[id],onDelete:Cascade)
+  documentType String
+  documentNumber String
+  issuedAt DateTime @default(now())
+  issuedById String?
+  snapshot Json @default("{}")
+  status String @default("ISSUED")
+  remarks String?
+  @@unique([companyId,documentNumber])
+  @@index([companyId,tripId])
+}
+
+model TrackingEvent {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  tripId String
+  trip Trip @relation(fields:[tripId],references:[id],onDelete:Cascade)
+  consignmentId String?
+  tripStopId String?
+  reportedAt DateTime
+  recordedAt DateTime @default(now())
+  location String
+  latitude Decimal? @db.Decimal(10,7)
+  longitude Decimal? @db.Decimal(10,7)
+  status String
+  remarks String?
+  source String
+  isGpsVerified Boolean @default(false)
+  externalEventId String?
+  eta DateTime?
+  recordedById String?
+  recordedByName String?
+  @@unique([companyId,tripId,externalEventId])
+  @@index([companyId,tripId,reportedAt])
+}
+
+model TrackingIntegration {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  provider String
+  name String
+  secretHash String
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,provider])
+}
+
+model DeliveryRecord {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  branch Branch @relation(fields:[branchId],references:[id])
+  deliveryNumber String
+  tripId String
+  trip Trip @relation(fields:[tripId],references:[id])
+  consignmentId String
+  consignment Consignment @relation(fields:[consignmentId],references:[id])
+  tripConsignmentId String
+  tripConsignment TripConsignment @relation(fields:[tripConsignmentId],references:[id])
+  tripStopId String?
+  tripStop TripStop? @relation(fields:[tripStopId],references:[id])
+  attemptNumber Int @default(1)
+  arrivalAt DateTime
+  unloadingAt DateTime?
+  deliveredAt DateTime?
+  recipientName String
+  recipientPhone String?
+  recipientAcknowledgement String?
+  remarks String?
+  attemptedPackages Int
+  acceptedPackages Int
+  damagedPackages Int @default(0)
+  shortagePackages Int @default(0)
+  remainingPackages Int @default(0)
+  deliveredWeightKg Decimal @db.Decimal(12,3)
+  outcome String
+  podStatus String @default("PENDING_UPLOAD")
+  podReviewedById String?
+  podReviewedAt DateTime?
+  podReviewNotes String?
+  recordedById String?
+  documents Document[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,deliveryNumber])
+  @@index([companyId,branchId,outcome])
+  @@index([companyId,podStatus])
+  @@index([consignmentId,attemptNumber])
+}
+
+model OperationalIncident {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  branch Branch @relation(fields:[branchId],references:[id])
+  incidentNumber String
+  category String
+  severity String @default("MEDIUM")
+  status String @default("OPEN")
+  tripId String?
+  trip Trip? @relation(fields:[tripId],references:[id])
+  vehicleId String?
+  vehicle Vehicle? @relation(fields:[vehicleId],references:[id])
+  driverId String?
+  driver Driver? @relation(fields:[driverId],references:[id])
+  transporterId String?
+  transporter Transporter? @relation(fields:[transporterId],references:[id])
+  consignmentId String?
+  consignment Consignment? @relation(fields:[consignmentId],references:[id])
+  bookingId String?
+  booking Booking? @relation(fields:[bookingId],references:[id])
+  tripStopId String?
+  tripStop TripStop? @relation(fields:[tripStopId],references:[id])
+  assignedToId String?
+  incidentAt DateTime @default(now())
+  location String
+  description String
+  resolutionActions String?
+  followUpNotes String?
+  resolvedAt DateTime?
+  resolvedById String?
+  createdById String?
+  documents Document[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,incidentNumber])
+  @@index([companyId,branchId,status])
+  @@index([companyId,tripId])
+}
+
+model ReturnMovement {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  branch Branch @relation(fields:[branchId],references:[id])
+  returnNumber String
+  returnType String
+  originalConsignmentId String
+  originalConsignment Consignment @relation(fields:[originalConsignmentId],references:[id])
+  originalBookingId String
+  originalBooking Booking @relation(fields:[originalBookingId],references:[id])
+  originalTripId String?
+  returnTripId String?
+  returnTrip Trip? @relation(fields:[returnTripId],references:[id])
+  incidentId String?
+  returnPackages Int
+  returnWeightKg Decimal @db.Decimal(12,3)
+  destinationCity String
+  destinationAddress String
+  consigneeName String
+  consigneePhone String?
+  reason String
+  status String @default("REQUESTED")
+  approvedById String?
+  approvedAt DateTime?
+  completedAt DateTime?
+  remarks String?
+  createdById String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,returnNumber])
+  @@index([companyId,branchId,status])
+  @@index([originalConsignmentId])
+}
+
+model IdempotencyKey {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  key String
+  operation String
+  responseStatus Int
+  responseBody Json
+  createdAt DateTime @default(now())
+  @@unique([companyId,operation,key])
+}
+
+model CashBankAccount {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String?
+  branch Branch? @relation(fields:[branchId],references:[id])
+  code String
+  name String
+  accountType String
+  bankName String?
+  accountNumber String?
+  ifscCode String?
+  ledgerAccountCode String @default("1100")
+  openingBalance Decimal @default(0) @db.Decimal(16,2)
+  currentBalance Decimal @default(0) @db.Decimal(16,2)
+  active Boolean @default(true)
+  expenses TripExpense[]
+  advances DriverAdvance[]
+  payments PaymentTransaction[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,code])
+  @@index([companyId,active])
+}
+
+model LedgerAccount {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  code String
+  name String
+  accountType String
+  externalMappingCode String?
+  system Boolean @default(false)
+  active Boolean @default(true)
+  lines JournalLine[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,code])
+  @@index([companyId,accountType])
+}
+
+model FinancialPeriod {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  name String
+  startDate DateTime
+  endDate DateTime
+  status String @default("OPEN")
+  lockedById String?
+  lockedAt DateTime?
+  entries JournalEntry[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,name])
+  @@index([companyId,startDate,endDate])
+}
+
+model JournalEntry {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  entryNumber String
+  entryDate DateTime
+  periodId String?
+  period FinancialPeriod? @relation(fields:[periodId],references:[id])
+  sourceType String
+  sourceId String
+  postingKey String
+  narration String
+  totalDebit Decimal @db.Decimal(16,2)
+  totalCredit Decimal @db.Decimal(16,2)
+  isReversal Boolean @default(false)
+  reversesEntryId String?
+  postedById String?
+  lines JournalLine[]
+  createdAt DateTime @default(now())
+  @@unique([companyId,entryNumber])
+  @@unique([companyId,sourceType,sourceId,postingKey])
+  @@index([companyId,entryDate])
+}
+
+model JournalLine {
+  id String @id @default(uuid())
+  journalEntryId String
+  journalEntry JournalEntry @relation(fields:[journalEntryId],references:[id],onDelete:Cascade)
+  ledgerAccountId String
+  ledgerAccount LedgerAccount @relation(fields:[ledgerAccountId],references:[id])
+  branchId String?
+  tripId String?
+  partyType String?
+  partyId String?
+  debit Decimal @default(0) @db.Decimal(16,2)
+  credit Decimal @default(0) @db.Decimal(16,2)
+  description String?
+  @@index([ledgerAccountId])
+  @@index([tripId])
+}
+
+model TripExpense {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  branch Branch @relation(fields:[branchId],references:[id])
+  expenseNumber String
+  tripId String
+  trip Trip @relation(fields:[tripId],references:[id])
+  vehicleId String?
+  vehicle Vehicle? @relation(fields:[vehicleId],references:[id])
+  driverId String?
+  driver Driver? @relation(fields:[driverId],references:[id])
+  transporterId String?
+  transporter Transporter? @relation(fields:[transporterId],references:[id])
+  consignmentId String?
+  category String
+  isFuel Boolean @default(false)
+  isEstimate Boolean @default(false)
+  expenseDate DateTime
+  paidBy String
+  cashBankAccountId String?
+  cashBankAccount CashBankAccount? @relation(fields:[cashBankAccountId],references:[id])
+  paymentMethod String @default("CASH")
+  quantity Decimal? @db.Decimal(12,3)
+  unit String?
+  unitPrice Decimal? @db.Decimal(14,4)
+  taxAmount Decimal @default(0) @db.Decimal(16,2)
+  totalAmount Decimal @db.Decimal(16,2)
+  supplierName String?
+  fuelStation String?
+  odometerReading Int?
+  receiptRef String?
+  notes String?
+  status String @default("DRAFT")
+  createdById String?
+  approvedById String?
+  approvedAt DateTime?
+  rejectionReason String?
+  reversalReason String?
+  reversesExpenseId String?
+  documents Document[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,expenseNumber])
+  @@index([companyId,tripId,status])
+  @@index([companyId,isFuel,vehicleId])
+}
+
+model DriverAdvance {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  branch Branch @relation(fields:[branchId],references:[id])
+  advanceNumber String
+  tripId String
+  trip Trip @relation(fields:[tripId],references:[id])
+  driverId String
+  driver Driver @relation(fields:[driverId],references:[id])
+  requestedAmount Decimal @db.Decimal(16,2)
+  approvedAmount Decimal? @db.Decimal(16,2)
+  disbursedAmount Decimal @default(0) @db.Decimal(16,2)
+  paymentMethod String @default("CASH")
+  cashBankAccountId String?
+  cashBankAccount CashBankAccount? @relation(fields:[cashBankAccountId],references:[id])
+  paymentDate DateTime?
+  paymentRef String?
+  notes String?
+  status String @default("REQUESTED")
+  createdById String?
+  approvedById String?
+  approvedAt DateTime?
+  disbursedById String?
+  disbursedAt DateTime?
+  rejectionReason String?
+  reversalReason String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,advanceNumber])
+  @@index([companyId,tripId,driverId])
+  @@index([companyId,status])
+}
+
+model DriverSettlement {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  branch Branch @relation(fields:[branchId],references:[id])
+  settlementNumber String
+  tripId String
+  trip Trip @relation(fields:[tripId],references:[id])
+  driverId String
+  driver Driver @relation(fields:[driverId],references:[id])
+  totalAdvancesDisbursed Decimal @db.Decimal(16,2)
+  totalApprovedExpenses Decimal @db.Decimal(16,2)
+  netBalance Decimal @db.Decimal(16,2)
+  settledAmount Decimal @default(0) @db.Decimal(16,2)
+  outstandingBalance Decimal @db.Decimal(16,2)
+  status String @default("DRAFT")
+  disputeNotes String?
+  notes String?
+  createdById String?
+  approvedById String?
+  approvedAt DateTime?
+  transactions DriverSettlementTransaction[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,settlementNumber])
+  @@index([companyId,driverId,status])
+  @@index([companyId,tripId])
+}
+
+model DriverSettlementTransaction {
+  id String @id @default(uuid())
+  settlementId String
+  settlement DriverSettlement @relation(fields:[settlementId],references:[id],onDelete:Cascade)
+  transactionType String
+  amount Decimal @db.Decimal(16,2)
+  paymentMethod String
+  cashBankAccountId String?
+  paymentRef String?
+  transactionDate DateTime @default(now())
+  notes String?
+  recordedById String?
+  createdAt DateTime @default(now())
+}
+
+model VehicleHireAgreement {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  agreementNumber String
+  tripId String @unique
+  trip Trip @relation(fields:[tripId],references:[id])
+  transporterId String
+  transporter Transporter @relation(fields:[transporterId],references:[id])
+  vehicleId String?
+  vehicle Vehicle? @relation(fields:[vehicleId],references:[id])
+  rateCardId String?
+  contractId String?
+  pricingMethod String @default("FIXED_TRIP")
+  baseHireAmount Decimal @db.Decimal(16,2)
+  additionalCharges Decimal @default(0) @db.Decimal(16,2)
+  detentionAmount Decimal @default(0) @db.Decimal(16,2)
+  extraCharges Decimal @default(0) @db.Decimal(16,2)
+  discountAmount Decimal @default(0) @db.Decimal(16,2)
+  deductionAmount Decimal @default(0) @db.Decimal(16,2)
+  deductionReason String?
+  agreedTotal Decimal @db.Decimal(16,2)
+  paymentTerms String?
+  rateSnapshot Json @default("{}")
+  amendments Json @default("[]")
+  status String @default("DRAFT")
+  createdById String?
+  approvedById String?
+  approvedAt DateTime?
+  vendorBillLines VendorBillLine[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,agreementNumber])
+  @@index([companyId,transporterId,status])
+}
+
+model VendorBill {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  branch Branch @relation(fields:[branchId],references:[id])
+  billNumber String
+  vendorInvoiceNumber String
+  transporterId String
+  transporter Transporter @relation(fields:[transporterId],references:[id])
+  billDate DateTime
+  dueDate DateTime
+  subtotalAmount Decimal @db.Decimal(16,2)
+  taxRatePct Decimal @default(0) @db.Decimal(6,2)
+  taxAmount Decimal @default(0) @db.Decimal(16,2)
+  tdsRatePct Decimal @default(0) @db.Decimal(6,2)
+  tdsAmount Decimal @default(0) @db.Decimal(16,2)
+  netPayable Decimal @db.Decimal(16,2)
+  paidAmount Decimal @default(0) @db.Decimal(16,2)
+  balanceAmount Decimal @db.Decimal(16,2)
+  paymentTerms String?
+  status String @default("DRAFT")
+  disputeReason String?
+  notes String?
+  createdById String?
+  approvedById String?
+  approvedAt DateTime?
+  lines VendorBillLine[]
+  allocations PaymentAllocation[]
+  documents Document[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,billNumber])
+  @@unique([companyId,transporterId,vendorInvoiceNumber])
+  @@index([companyId,transporterId,status])
+  @@index([companyId,dueDate])
+}
+
+model VendorBillLine {
+  id String @id @default(uuid())
+  vendorBillId String
+  vendorBill VendorBill @relation(fields:[vendorBillId],references:[id],onDelete:Cascade)
+  tripId String?
+  trip Trip? @relation(fields:[tripId],references:[id])
+  hireAgreementId String?
+  hireAgreement VehicleHireAgreement? @relation(fields:[hireAgreementId],references:[id])
+  description String
+  amount Decimal @db.Decimal(16,2)
+  @@index([hireAgreementId])
+  @@index([tripId])
+}
+
+model FreightInvoice {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  branch Branch @relation(fields:[branchId],references:[id])
+  invoiceNumber String
+  invoiceType String @default("TAX_INVOICE")
+  billingScope String @default("BOOKING")
+  customerId String
+  customer Customer @relation(fields:[customerId],references:[id])
+  originalInvoiceId String?
+  invoiceDate DateTime
+  dueDate DateTime
+  freightPaymentMode String?
+  taxProfileCode String?
+  taxTreatment String @default("FORWARD_CHARGE")
+  taxRatePct Decimal @default(0) @db.Decimal(6,2)
+  sacCode String?
+  placeOfSupply String?
+  supplierGstin String?
+  customerGstin String?
+  subtotalAmount Decimal @db.Decimal(16,2)
+  discountAmount Decimal @default(0) @db.Decimal(16,2)
+  taxableAmount Decimal @db.Decimal(16,2)
+  taxAmount Decimal @default(0) @db.Decimal(16,2)
+  advanceApplied Decimal @default(0) @db.Decimal(16,2)
+  totalAmount Decimal @db.Decimal(16,2)
+  paidAmount Decimal @default(0) @db.Decimal(16,2)
+  balanceAmount Decimal @db.Decimal(16,2)
+  taxSnapshot Json @default("{}")
+  customerSnapshot Json @default("{}")
+  bankDetailsSnapshot Json @default("{}")
+  eInvoiceStatus String @default("NOT_APPLICABLE")
+  notes String?
+  status String @default("DRAFT")
+  cancellationReason String?
+  createdById String?
+  approvedById String?
+  approvedAt DateTime?
+  finalizedAt DateTime?
+  lines FreightInvoiceLine[]
+  allocations PaymentAllocation[]
+  documents Document[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,invoiceNumber])
+  @@index([companyId,customerId,status])
+  @@index([companyId,dueDate])
+}
+
+model FreightInvoiceLine {
+  id String @id @default(uuid())
+  invoiceId String
+  invoice FreightInvoice @relation(fields:[invoiceId],references:[id],onDelete:Cascade)
+  bookingId String?
+  consignmentId String?
+  tripId String?
+  trip Trip? @relation(fields:[tripId],references:[id])
+  lrNumber String?
+  description String
+  baseFreight Decimal @db.Decimal(16,2)
+  additionalCharges Decimal @default(0) @db.Decimal(16,2)
+  discountAmount Decimal @default(0) @db.Decimal(16,2)
+  lineTotal Decimal @db.Decimal(16,2)
+  @@index([bookingId])
+  @@index([consignmentId])
+  @@index([tripId])
+}
+
+model PaymentTransaction {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  branch Branch @relation(fields:[branchId],references:[id])
+  voucherNumber String
+  direction String
+  partyType String
+  customerId String?
+  customer Customer? @relation(fields:[customerId],references:[id])
+  transporterId String?
+  transporter Transporter? @relation(fields:[transporterId],references:[id])
+  driverId String?
+  driver Driver? @relation(fields:[driverId],references:[id])
+  cashBankAccountId String
+  cashBankAccount CashBankAccount @relation(fields:[cashBankAccountId],references:[id])
+  paymentMethod String
+  paymentDate DateTime
+  referenceNumber String?
+  amount Decimal @db.Decimal(16,2)
+  allocatedAmount Decimal @default(0) @db.Decimal(16,2)
+  unappliedAmount Decimal @db.Decimal(16,2)
+  clearanceStatus String @default("RECORDED")
+  externalExecutionStatus String @default("MANUAL_RECORDED")
+  approvalStatus String @default("APPROVED")
+  notes String?
+  createdById String?
+  approvedById String?
+  allocations PaymentAllocation[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,voucherNumber])
+  @@index([companyId,direction,partyType])
+  @@index([companyId,customerId])
+  @@index([companyId,transporterId])
+}
+
+model PaymentAllocation {
+  id String @id @default(uuid())
+  paymentId String
+  payment PaymentTransaction @relation(fields:[paymentId],references:[id],onDelete:Cascade)
+  invoiceId String?
+  invoice FreightInvoice? @relation(fields:[invoiceId],references:[id])
+  vendorBillId String?
+  vendorBill VendorBill? @relation(fields:[vendorBillId],references:[id])
+  amount Decimal @db.Decimal(16,2)
+  allocatedAt DateTime @default(now())
+  @@index([invoiceId])
+  @@index([vendorBillId])
+}
+
+model Workshop {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String?
+  branch Branch? @relation(fields:[branchId],references:[id])
+  code String
+  name String
+  category String @default("LOCAL_WORKSHOP")
+  contactName String?
+  phone String?
+  email String?
+  address String?
+  gstin String?
+  paymentTerms String?
+  active Boolean @default(true)
+  workOrders MaintenanceWorkOrder[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,code])
+  @@index([companyId,active])
+}
+
+model MaintenanceSchedule {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String?
+  branch Branch? @relation(fields:[branchId],references:[id])
+  vehicleId String
+  vehicle Vehicle @relation(fields:[vehicleId],references:[id])
+  title String
+  maintenanceType String @default("PREVENTIVE")
+  policySource String?
+  intervalDays Int?
+  intervalKm Int?
+  intervalHours Decimal? @db.Decimal(10,2)
+  warningDays Int @default(7)
+  warningKm Int @default(500)
+  lastServiceDate DateTime?
+  lastServiceOdometer Int?
+  lastServiceHours Decimal? @db.Decimal(10,2)
+  nextDueDate DateTime?
+  nextDueOdometer Int?
+  nextDueHours Decimal? @db.Decimal(10,2)
+  estimatedCost Decimal? @db.Decimal(16,2)
+  notes String?
+  active Boolean @default(true)
+  workOrders MaintenanceWorkOrder[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([companyId,vehicleId,active])
+  @@index([companyId,nextDueDate])
+}
+
+model MaintenanceWorkOrder {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String
+  branch Branch @relation(fields:[branchId],references:[id])
+  workOrderNumber String
+  vehicleId String
+  vehicle Vehicle @relation(fields:[vehicleId],references:[id])
+  scheduleId String?
+  schedule MaintenanceSchedule? @relation(fields:[scheduleId],references:[id])
+  workshopId String?
+  workshop Workshop? @relation(fields:[workshopId],references:[id])
+  incidentId String?
+  tripId String?
+  maintenanceType String @default("CORRECTIVE")
+  priority String @default("MEDIUM")
+  status String @default("REQUESTED")
+  blocksAllocation Boolean @default(true)
+  reportedAt DateTime @default(now())
+  startedAt DateTime?
+  completedAt DateTime?
+  releasedAt DateTime?
+  odometerAtService Int?
+  operatingHoursAtService Decimal? @db.Decimal(10,2)
+  problemDescription String
+  inspectionReport String?
+  estimatedCost Decimal @default(0) @db.Decimal(16,2)
+  actualLabourCost Decimal @default(0) @db.Decimal(16,2)
+  actualPartsCost Decimal @default(0) @db.Decimal(16,2)
+  taxAmount Decimal @default(0) @db.Decimal(16,2)
+  actualTotalCost Decimal @default(0) @db.Decimal(16,2)
+  paidBy String @default("COMPANY_BANK")
+  cashBankAccountId String?
+  vendorInvoiceRef String?
+  expensePosted Boolean @default(false)
+  linkedExpenseId String?
+  journalEntryId String?
+  downtimeHours Decimal? @db.Decimal(10,2)
+  releaseRemarks String?
+  cancellationReason String?
+  createdById String?
+  approvedById String?
+  approvedAt DateTime?
+  completedById String?
+  releasedById String?
+  items MaintenancePartItem[]
+  documents Document[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,workOrderNumber])
+  @@index([companyId,vehicleId,status])
+  @@index([companyId,branchId,status])
+  @@index([companyId,reportedAt])
+}
+
+model MaintenancePartItem {
+  id String @id @default(uuid())
+  workOrderId String
+  workOrder MaintenanceWorkOrder @relation(fields:[workOrderId],references:[id],onDelete:Cascade)
+  itemType String @default("SPARE_PART")
+  partName String
+  partNumber String?
+  serialNumber String?
+  axlePosition String?
+  quantity Decimal @default(1) @db.Decimal(12,3)
+  unit String @default("PCS")
+  unitCost Decimal @db.Decimal(14,4)
+  totalCost Decimal @db.Decimal(16,2)
+  warrantyMonths Int?
+  notes String?
+  @@index([workOrderId])
+}
+
+model ComplianceRule {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  documentType String
+  entityScope String
+  ownershipTypes String[] @default([])
+  vehicleCategories String[] @default([])
+  jurisdiction String?
+  mandatory Boolean @default(true)
+  reminderDays Int @default(30)
+  blockOnMissing Boolean @default(false)
+  blockOnExpired Boolean @default(true)
+  blockOnUnverified Boolean @default(false)
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([companyId,entityScope,active])
+}
+
+model DocumentAccessLog {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  documentId String
+  document Document @relation(fields:[documentId],references:[id],onDelete:Cascade)
+  actorId String?
+  actorName String?
+  action String
+  ip String?
+  detail Json @default("{}")
+  createdAt DateTime @default(now())
+  @@index([companyId,documentId,createdAt])
+}
+
+model NotificationTemplate {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String?
+  eventType String
+  channel String
+  name String
+  subjectTemplate String
+  bodyTemplate String
+  enabled Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,eventType,channel])
+  @@index([companyId,enabled])
+}
+
+model NotificationRule {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String?
+  eventType String
+  channels String[] @default(["IN_APP"])
+  recipientRoles String[] @default([])
+  recipientUserIds String[] @default([])
+  escalationAfterMinutes Int?
+  escalationRoles String[] @default([])
+  enabled Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([companyId,eventType,enabled])
+}
+
+model NotificationPreference {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  userId String
+  user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+  inAppEnabled Boolean @default(true)
+  emailEnabled Boolean @default(false)
+  smsEnabled Boolean @default(false)
+  whatsappEnabled Boolean @default(false)
+  consentEmail Boolean @default(false)
+  consentSms Boolean @default(false)
+  consentWhatsapp Boolean @default(false)
+  mutedEvents String[] @default([])
+  timezone String @default("Asia/Kolkata")
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,userId])
+}
+
+model InAppNotification {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String?
+  branch Branch? @relation(fields:[branchId],references:[id])
+  userId String
+  user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+  eventType String
+  title String
+  message String
+  entityType String?
+  entityId String?
+  targetSection String?
+  severity String @default("INFO")
+  dedupKey String?
+  readAt DateTime?
+  createdAt DateTime @default(now())
+  @@unique([companyId,userId,dedupKey])
+  @@index([companyId,userId,readAt,createdAt])
+}
+
+model NotificationOutbox {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String?
+  branch Branch? @relation(fields:[branchId],references:[id])
+  eventType String
+  channel String
+  recipientUserId String?
+  recipientAddress String
+  subject String
+  body String
+  entityType String?
+  entityId String?
+  dedupKey String
+  status String @default("QUEUED")
+  attempts Int @default(0)
+  maxAttempts Int @default(3)
+  nextRetryAt DateTime @default(now())
+  lastError String?
+  providerName String?
+  providerMessageId String?
+  providerResponse Json?
+  deliveredAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,channel,dedupKey])
+  @@index([companyId,status,nextRetryAt])
+}
+
+model IntegrationConfig {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  category String
+  provider String
+  displayName String
+  endpointUrl String?
+  config Json @default("{}")
+  encryptedCredentials String?
+  webhookSecretHash String?
+  enabled Boolean @default(true)
+  healthStatus String @default("UNCONFIGURED")
+  lastTestedAt DateTime?
+  lastTestMessage String?
+  lastSyncAt DateTime?
+  rateLimitPerMin Int @default(60)
+  createdById String?
+  eventLogs IntegrationEventLog[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,category,provider])
+  @@index([companyId,category,enabled])
+}
+
+model IntegrationEventLog {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  integrationId String?
+  integration IntegrationConfig? @relation(fields:[integrationId],references:[id],onDelete:SetNull)
+  category String
+  provider String
+  direction String
+  eventType String
+  externalEventId String?
+  idempotencyKey String?
+  status String
+  httpStatus Int?
+  payloadSummary Json @default("{}")
+  errorMessage String?
+  attempts Int @default(1)
+  createdAt DateTime @default(now())
+  @@unique([companyId,provider,externalEventId])
+  @@index([companyId,provider,createdAt])
+}
+
+model ImportJob {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String?
+  branch Branch? @relation(fields:[branchId],references:[id])
+  entityType String
+  fileName String
+  status String @default("PREVIEWED")
+  totalRows Int @default(0)
+  validRows Int @default(0)
+  invalidRows Int @default(0)
+  duplicateRows Int @default(0)
+  appliedRows Int @default(0)
+  previewData Json @default("[]")
+  errorReport Json @default("[]")
+  requiresApproval Boolean @default(false)
+  approvedById String?
+  approvedAt DateTime?
+  createdById String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([companyId,entityType,createdAt])
+}
