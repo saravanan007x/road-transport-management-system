@@ -1,29 +1,91 @@
+# Local Development Docker Compose Topology
+# For staging / production-like topology with TLS proxy, ClamAV, and S3-compatible private storage,
+# use docker-compose.staging.yml.
+
 services:
   db:
     image: postgres:17-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: webd3
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       POSTGRES_DB: webd3
-    ports: ["5432:5432"]
-    volumes: ["pgdata:/var/lib/postgresql/data"]
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - backend
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U webd3"]
+      test: ["CMD-SHELL", "pg_isready -U webd3 -d webd3"]
       interval: 5s
+      timeout: 5s
       retries: 10
+
   api:
-    build: {context: ., dockerfile: apps/api/Dockerfile}
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://webd3:${POSTGRES_PASSWORD}@db:5432/webd3
-      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?set DATA_ENCRYPTION_KEY}
-      APP_ORIGIN: http://localhost:5173
-      UPLOAD_DIR: /app/uploads
       NODE_ENV: development
-    ports: ["3000:3000"]
-    volumes: ["uploads:/app/uploads"]
-    depends_on: {db: {condition: service_healthy}}
+      PORT: 3000
+      DATABASE_URL: postgresql://webd3:${POSTGRES_PASSWORD}@db:5432/webd3?schema=public
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?set DATA_ENCRYPTION_KEY}
+      APP_ORIGIN: http://localhost:8080
+      STORAGE_PROVIDER: LOCAL
+      UPLOAD_DIR: /app/uploads
+      ALLOW_DEV_RESET_TOKEN: "true"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - uploads:/app/uploads
+    networks:
+      - backend
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/main.js"]
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://webd3:${POSTGRES_PASSWORD}@db:5432/webd3?schema=public
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?set DATA_ENCRYPTION_KEY}
+      APP_ORIGIN: http://localhost:8080
+      STORAGE_PROVIDER: LOCAL
+      UPLOAD_DIR: /app/uploads
+      WORKER_POLL_MS: "15000"
+    networks:
+      - backend
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    command: ["node", "dist/worker.js"]
+
   web:
-    build: {context: ., dockerfile: apps/web/Dockerfile}
-    ports: ["5173:5173"]
-    depends_on: [api]
-volumes: {pgdata: {}, uploads: {}}
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      - backend
+    depends_on:
+      api:
+        condition: service_healthy
+
+networks:
+  backend:
+    driver: bridge
+
+volumes:
+  pgdata: {}
+  uploads: {}

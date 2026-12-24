@@ -171,15 +171,30 @@ export class OpsDiagnosticsController {
       this.db.notificationOutbox.count({ where: { ...whereCompany, status: 'DEAD_LETTER' } }),
       this.db.document.count({ where: { ...whereCompany, quarantined: true } })
     ]);
+    const pingStart = Date.now();
+    await this.db.$queryRaw`SELECT 1`;
+    const dbPingMs = Date.now() - pingStart;
+    const mem = process.memoryUsage();
+    const errorRate5xxPct = opsMetrics.totalRequests > 0 ? Number(((opsMetrics.serverErrors5xx / opsMetrics.totalRequests) * 100).toFixed(2)) : 0;
+    const activeAlerts: string[] = [];
+    if (deadLetterOutbox > 5) activeAlerts.push(`Dead-letter notification outbox count (${deadLetterOutbox}) exceeds threshold (5)`);
+    if (errorRate5xxPct > 1.0 && opsMetrics.totalRequests >= 20) activeAlerts.push(`5xx error rate (${errorRate5xxPct}%) exceeds 1.0% threshold`);
+    if (opsMetrics.authLockouts > 10) activeAlerts.push(`Auth lockouts (${opsMetrics.authLockouts}) exceed threshold (10)`);
     return {
-      status: 'ok',
-      metrics: { ...opsMetrics, uptimeSeconds: Math.round(process.uptime()) },
+      status: activeAlerts.length ? 'warning' : 'ok',
+      metrics: { ...opsMetrics, errorRate5xxPct, uptimeSeconds: Math.round(process.uptime()) },
+      runtime: {
+        memoryRssMb: Number((mem.rss / 1048576).toFixed(1)),
+        heapUsedMb: Number((mem.heapUsed / 1048576).toFixed(1)),
+        dbPingMs
+      },
       queues: { queuedOutbox, failedOutbox, deadLetterOutbox },
       security: {
         quarantinedDocuments: quarantinedDocs,
         storageProvider: (process.env.STORAGE_PROVIDER || 'LOCAL').toUpperCase(),
         malwareScannerConfigured: Boolean(process.env.CLAMAV_HOST || process.env.MALWARE_SCANNER_URL)
       },
+      activeAlerts,
       alertThresholds: {
         maxDeadLetterOutbox: 5,
         max5xxErrorRatePct: 1.0,
