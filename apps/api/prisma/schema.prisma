@@ -79,6 +79,13 @@ model Company {
   driverLocationObservations DriverLocationObservation[]
   driverProfileCorrectionRequests DriverProfileCorrectionRequest[]
   mobileSyncReceipts MobileSyncReceipt[]
+  customerSavedAddresses CustomerSavedAddress[]
+  customerShipmentTemplates CustomerShipmentTemplate[]
+  customerBookingChangeRequests CustomerBookingChangeRequest[]
+  customerPaymentReports CustomerPaymentReport[]
+  customerSupportTickets CustomerSupportTicket[]
+  customerProfileCorrectionRequests CustomerProfileCorrectionRequest[]
+  publicTrackingLinks PublicTrackingLink[]
 }
 model User {
   id String @id @default(uuid())
@@ -94,6 +101,11 @@ model User {
   role Role? @relation(fields:[roleId], references:[id])
   driverId String? @unique
   driver Driver? @relation(fields:[driverId], references:[id])
+  customerId String?
+  customer Customer? @relation(fields:[customerId], references:[id])
+  customerLocationIds String[] @default([])
+  mfaEnabled Boolean @default(false)
+  mfaSecretEncrypted String?
   preferredLanguage String @default("en")
   branches UserBranch[]
   sessions Session[]
@@ -106,6 +118,7 @@ model User {
   updatedAt DateTime @updatedAt
   @@index([companyId, active])
   @@index([companyId, phone])
+  @@index([companyId, customerId, active])
 }
 model Role {
   id String @id @default(uuid())
@@ -235,9 +248,19 @@ model Customer {
   creditDays Int?
   paymentTerms String?
   notes String?
+  portalEnabled Boolean @default(false)
+  portalVisibilityPolicy Json @default("{}")
   active Boolean @default(true)
+  portalUsers User[]
   contacts CustomerContact[]
   addresses CustomerAddress[]
+  savedAddresses CustomerSavedAddress[]
+  shipmentTemplates CustomerShipmentTemplate[]
+  bookingChangeRequests CustomerBookingChangeRequest[]
+  paymentReports CustomerPaymentReport[]
+  supportTickets CustomerSupportTicket[]
+  profileCorrectionRequests CustomerProfileCorrectionRequest[]
+  publicTrackingLinks PublicTrackingLink[]
   enquiries Enquiry[]
   rateCards FreightRateCard[]
   contracts FreightContract[]
@@ -744,6 +767,11 @@ model Quotation {
   status String @default("DRAFT")
   rejectionReason String?
   cancellationReason String?
+  customerAcceptedById String?
+  customerAcceptedAt DateTime?
+  customerAcceptedVersion Int?
+  customerAcceptanceNote String?
+  customerClarificationNotes String?
   createdById String?
   items QuotationItem[]
   versions QuotationVersion[]
@@ -845,6 +873,9 @@ model Booking {
   customerSnapshot Json @default("{}")
   rateSnapshot Json @default("{}")
   status String @default("DRAFT")
+  customerRequestStatus String?
+  submittedByCustomerUserId String?
+  customerRejectionReason String?
   readyForDispatch Boolean @default(false)
   holdReason String?
   cancellationReason String?
@@ -858,6 +889,7 @@ model Booking {
   incidents OperationalIncident[]
   returnMovements ReturnMovement[]
   documents Document[]
+  changeRequests CustomerBookingChangeRequest[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@unique([companyId,bookingNumber])
@@ -923,6 +955,7 @@ model Consignment {
   incidents OperationalIncident[]
   returnMovements ReturnMovement[]
   documents Document[]
+  publicTrackingLinks PublicTrackingLink[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@unique([companyId,consignmentNumber])
@@ -1754,6 +1787,7 @@ model FreightInvoice {
   lines FreightInvoiceLine[]
   allocations PaymentAllocation[]
   documents Document[]
+  paymentReports CustomerPaymentReport[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@unique([companyId,invoiceNumber])
@@ -2282,4 +2316,187 @@ model MobileSyncReceipt {
   processedAt DateTime @default(now())
   @@unique([companyId,driverId,clientOperationId])
   @@index([companyId,driverId,processedAt])
+}
+
+model CustomerSavedAddress {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  customerId String
+  customer Customer @relation(fields:[customerId],references:[id])
+  label String
+  addressType String @default("BOTH")
+  line1 String
+  line2 String?
+  city String
+  state String
+  pinCode String
+  contactName String?
+  contactPhone String?
+  gstin String?
+  isDefault Boolean @default(false)
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([companyId,customerId,active])
+}
+
+model CustomerShipmentTemplate {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  customerId String
+  customer Customer @relation(fields:[customerId],references:[id])
+  name String
+  serviceType String
+  loadType String
+  pickupAddress String
+  pickupCity String
+  deliveryAddress String
+  deliveryCity String
+  requiredVehicleType String?
+  goodsCategory String?
+  cargoDescription String?
+  defaultPackageCount Int @default(1)
+  defaultWeight Decimal? @db.Decimal(12,3)
+  specialInstructions String?
+  itemsJson Json @default("[]")
+  active Boolean @default(true)
+  createdById String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([companyId,customerId,active])
+}
+
+model CustomerBookingChangeRequest {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  customerId String
+  customer Customer @relation(fields:[customerId],references:[id])
+  bookingId String
+  booking Booking @relation(fields:[bookingId],references:[id],onDelete:Cascade)
+  requestType String
+  requestedChanges Json @default("{}")
+  reason String
+  status String @default("PENDING")
+  requestedByUserId String
+  reviewedById String?
+  reviewedAt DateTime?
+  reviewNotes String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([companyId,customerId,status])
+  @@index([companyId,bookingId,status])
+}
+
+model CustomerPaymentReport {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  customerId String
+  customer Customer @relation(fields:[customerId],references:[id])
+  invoiceId String?
+  invoice FreightInvoice? @relation(fields:[invoiceId],references:[id])
+  amount Decimal @db.Decimal(16,2)
+  paymentDate DateTime
+  paymentMethod String
+  paymentReference String
+  bankOrUpiInfo String?
+  notes String?
+  documentId String?
+  status String @default("PENDING_VERIFICATION")
+  submittedByUserId String
+  verifiedById String?
+  verifiedAt DateTime?
+  verificationNotes String?
+  paymentTransactionId String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,customerId,paymentReference])
+  @@index([companyId,customerId,status])
+  @@index([companyId,status,createdAt])
+}
+
+model CustomerSupportTicket {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  branchId String?
+  customerId String
+  customer Customer @relation(fields:[customerId],references:[id])
+  ticketNumber String
+  category String
+  priority String @default("MEDIUM")
+  subject String
+  status String @default("OPEN")
+  bookingId String?
+  consignmentId String?
+  quotationId String?
+  invoiceId String?
+  deliveryId String?
+  incidentId String?
+  createdByUserId String
+  assignedToUserId String?
+  resolvedAt DateTime?
+  closedAt DateTime?
+  messages CustomerSupportMessage[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([companyId,ticketNumber])
+  @@index([companyId,customerId,status])
+  @@index([companyId,status,priority])
+}
+
+model CustomerSupportMessage {
+  id String @id @default(uuid())
+  ticketId String
+  ticket CustomerSupportTicket @relation(fields:[ticketId],references:[id],onDelete:Cascade)
+  senderUserId String
+  senderType String
+  isInternalNote Boolean @default(false)
+  body String
+  documentId String?
+  createdAt DateTime @default(now())
+  @@index([ticketId,createdAt])
+}
+
+model CustomerProfileCorrectionRequest {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  customerId String
+  customer Customer @relation(fields:[customerId],references:[id])
+  requestedByUserId String
+  fieldName String
+  currentValue String?
+  requestedValue String
+  reason String?
+  status String @default("PENDING")
+  reviewedById String?
+  reviewedAt DateTime?
+  reviewNotes String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([companyId,customerId,status])
+}
+
+model PublicTrackingLink {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  customerId String
+  customer Customer @relation(fields:[customerId],references:[id])
+  consignmentId String
+  consignment Consignment @relation(fields:[consignmentId],references:[id],onDelete:Cascade)
+  tokenHash String @unique
+  label String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdById String
+  lastAccessedAt DateTime?
+  viewCount Int @default(0)
+  createdAt DateTime @default(now())
+  @@index([companyId,consignmentId,revokedAt])
+  @@index([companyId,customerId,expiresAt])
 }

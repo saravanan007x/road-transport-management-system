@@ -30,7 +30,8 @@ export type DocType =
   | 'RECEIPT'
   | 'PAYMENT'
   | 'JOURNAL'
-  | 'WORK_ORDER';
+  | 'WORK_ORDER'
+  | 'SUPPORT_TICKET';
 
 const DEFAULT_PREFIXES: Record<DocType, string> = {
   ENQUIRY: 'ENQ',
@@ -60,7 +61,8 @@ const DEFAULT_PREFIXES: Record<DocType, string> = {
   RECEIPT: 'RCP',
   PAYMENT: 'PAY',
   JOURNAL: 'JRN',
-  WORK_ORDER: 'MWO'
+  WORK_ORDER: 'MWO',
+  SUPPORT_TICKET: 'TKT'
 };
 
 export function financialYearLabel(date: Date, startMonth = 4): string {

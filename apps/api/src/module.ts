@@ -25,6 +25,7 @@ import { NotificationsController, NotificationsService } from './notifications';
 import { ImportsController, IntegrationsController, IntegrationsService } from './integrations';
 import { AnalyticsController, AnalyticsService, ReportsController } from './analytics';
 import { AdminDriverAppController, DriverAppController, DriverAppService } from './driver-app';
+import { AdminCustomerPortalController, CustomerPortalController, CustomerPortalService, PublicTrackingController } from './customer-portal';
 
 @Module({
   controllers: [
@@ -63,6 +64,9 @@ import { AdminDriverAppController, DriverAppController, DriverAppService } from 
     ReportsController,
     DriverAppController,
     AdminDriverAppController,
+    CustomerPortalController,
+    PublicTrackingController,
+    AdminCustomerPortalController,
     ResourceController
   ],
   providers: [
@@ -90,7 +94,8 @@ import { AdminDriverAppController, DriverAppController, DriverAppService } from 
     NotificationsService,
     IntegrationsService,
     AnalyticsService,
-    DriverAppService
+    DriverAppService,
+    CustomerPortalService
   ]
 })
 export class AppModule {}
