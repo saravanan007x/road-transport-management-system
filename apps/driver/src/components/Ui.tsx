@@ -1,0 +1,101 @@
+import React from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { COLORS, RADIUS, SPACING, TOUCH_MIN_HEIGHT } from '../theme';
+
+export function SafetyBanner({ text }: { text: string }) {
+  return (
+    <View style={styles.safetyBanner} accessibilityRole="text">
+      <Text style={styles.safetyText}>{text}</Text>
+    </View>
+  );
+}
+
+export function Card({ children, style }: { children: React.ReactNode; style?: any }) {
+  return <View style={[styles.card, style]}>{children}</View>;
+}
+
+export function StatusPill({ status }: { status: string }) {
+  const s = (status || '').toUpperCase();
+  const isGood = ['COMPLETED', 'DELIVERED', 'APPROVED', 'VERIFIED', 'DISBURSED', 'SETTLED', 'ACCEPTED', 'APPLIED', 'CLEAN'].includes(s);
+  const isWarn = ['PENDING', 'PENDING_UPLOAD', 'PENDING_VERIFICATION', 'SUBMITTED', 'REQUESTED', 'PARTIAL', 'LOADING', 'ON_HOLD', 'CONFLICT'].includes(s);
+  const isBad = ['REJECTED', 'CANCELLED', 'FAILED', 'REFUSED', 'INFECTED', 'QUARANTINED', 'CRITICAL'].includes(s);
+  const bg = isGood ? COLORS.successBg : isBad ? COLORS.dangerBg : isWarn ? COLORS.warningBg : COLORS.infoBg;
+  const fg = isGood ? COLORS.success : isBad ? COLORS.danger : isWarn ? COLORS.warning : COLORS.navy;
+  return (
+    <View style={[styles.pill, { backgroundColor: bg }]}>
+      <Text style={[styles.pillText, { color: fg }]}>{s.replaceAll('_', ' ')}</Text>
+    </View>
+  );
+}
+
+export function PrimaryButton({ label, onPress, disabled, variant = 'primary' }: { label: string; onPress: () => void; disabled?: boolean; variant?: 'primary' | 'secondary' | 'danger' }) {
+  const bg = variant === 'primary' ? COLORS.navy : variant === 'danger' ? COLORS.danger : COLORS.surface;
+  const fg = variant === 'secondary' ? COLORS.navy : '#FFFFFF';
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={({ pressed }) => [
+        styles.button,
+        { backgroundColor: bg, borderWidth: variant === 'secondary' ? 1 : 0, borderColor: COLORS.border, opacity: disabled ? 0.5 : pressed ? 0.85 : 1 }
+      ]}
+    >
+      <Text style={[styles.buttonText, { color: fg }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+export function Field({ label, ...props }: { label: string } & TextInputProps) {
+  return (
+    <View style={styles.fieldWrap}>
+      <Text style={styles.fieldLabel}>{label}</Text>
+      <TextInput placeholderTextColor={COLORS.textLight} style={styles.input} {...props} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  safetyBanner: {
+    backgroundColor: COLORS.warningBg,
+    borderColor: '#FCD34D',
+    borderWidth: 1,
+    borderRadius: RADIUS.sm,
+    padding: SPACING.sm,
+    marginBottom: SPACING.md
+  },
+  safetyText: { color: COLORS.warning, fontSize: 12, fontWeight: '600', lineHeight: 17 },
+  card: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: SPACING.md,
+    marginBottom: SPACING.md
+  },
+  pill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: RADIUS.pill, alignSelf: 'flex-start' },
+  pillText: { fontSize: 11, fontWeight: '700', letterSpacing: 0.3 },
+  button: {
+    minHeight: TOUCH_MIN_HEIGHT,
+    borderRadius: RADIUS.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.md,
+    marginVertical: 4
+  },
+  buttonText: { fontSize: 15, fontWeight: '700' },
+  fieldWrap: { marginBottom: SPACING.md },
+  fieldLabel: { fontSize: 13, fontWeight: '600', color: COLORS.text, marginBottom: 6 },
+  input: {
+    minHeight: TOUCH_MIN_HEIGHT,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+    color: COLORS.text,
+    backgroundColor: COLORS.surface
+  }
+});

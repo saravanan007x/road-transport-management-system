@@ -7,3 +7,9 @@ uploads/
 playwright-report/
 test-results/
 *.tsbuildinfo
+.expo/
+apps/driver/android/
+apps/driver/ios/
+*.keystore
+*.jks
+*.apk

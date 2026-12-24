@@ -1,0 +1,141 @@
+import React, { useEffect, useState } from 'react';
+import { Linking, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { useQuery } from '@tanstack/react-query';
+import { useDriverStore } from '../../src/store/useDriverStore';
+import { t } from '../../src/i18n';
+import { driverApi } from '../../src/services/apiClient';
+import { getBiometricPreference, setBiometricPreference } from '../../src/services/secureStorage';
+import { Card, Field, PrimaryButton, StatusPill } from '../../src/components/Ui';
+import { COLORS, SPACING } from '../../src/theme';
+
+export default function DriverProfileScreen() {
+  const router = useRouter();
+  const { language, setLanguage, clearSession } = useDriverStore();
+  const [bio, setBio] = useState(false);
+  const [corrField, setCorrField] = useState<'phone' | 'address' | 'emergencyContact'>('emergencyContact');
+  const [corrVal, setCorrVal] = useState('');
+  const [corrMsg, setCorrMsg] = useState('');
+
+  const q = useQuery({ queryKey: ['driver-profile'], queryFn: () => driverApi('/driver/profile') });
+
+  useEffect(() => {
+    getBiometricPreference().then(setBio).catch(() => {});
+  }, []);
+
+  async function switchLang(next: 'en' | 'ta') {
+    setLanguage(next);
+    await driverApi('/driver/profile/language', { method: 'PATCH', body: JSON.stringify({ preferredLanguage: next }) }).catch(() => {});
+  }
+
+  async function toggleBiometric(val: boolean) {
+    setBio(val);
+    await setBiometricPreference(val);
+  }
+
+  async function submitCorrection() {
+    if (!corrVal.trim()) return;
+    await driverApi('/driver/profile/correction-requests', {
+      method: 'POST',
+      body: JSON.stringify({ fieldName: corrField, requestedValue: corrVal.trim(), reason: 'Requested from driver mobile app' })
+    });
+    setCorrVal('');
+    setCorrMsg('Correction request submitted to transport office for review.');
+    void q.refetch();
+  }
+
+  async function logout() {
+    await driverApi('/driver/auth/logout', { method: 'POST' }).catch(() => {});
+    await clearSession(null);
+    router.replace('/(auth)/login');
+  }
+
+  const d = q.data?.driver;
+
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+      <Card>
+        <Text style={styles.name}>{d?.name || 'Driver'}</Text>
+        <Text style={styles.meta}>{d?.code} · {q.data?.company?.name} · {d?.branch?.name || ''}</Text>
+        <Text style={styles.meta}>Phone: {d?.phone} · Vehicle: {d?.vehicle?.registrationNumber || 'None'}</Text>
+        <Text style={styles.meta}>{t(language, 'licenceDetails')}: {d?.licenceNumber} (Valid till {d?.licenceExpiry ? new Date(d.licenceExpiry).toLocaleDateString('en-IN') : '—'})</Text>
+      </Card>
+
+      <Card>
+        <Text style={styles.secTitle}>{t(language, 'languageLabel')}</Text>
+        <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+          <Pressable onPress={() => switchLang('en')} style={[styles.chip, language === 'en' && styles.chipActive]}>
+            <Text style={[styles.chipText, language === 'en' && styles.chipTextActive]}>English</Text>
+          </Pressable>
+          <Pressable onPress={() => switchLang('ta')} style={[styles.chip, language === 'ta' && styles.chipActive]}>
+            <Text style={[styles.chipText, language === 'ta' && styles.chipTextActive]}>தமிழ் (Tamil)</Text>
+          </Pressable>
+        </View>
+        <View style={styles.switchRow}>
+          <Text style={styles.meta}>{t(language, 'biometricUnlock')}</Text>
+          <Switch value={bio} onValueChange={toggleBiometric} />
+        </View>
+      </Card>
+
+      <Card>
+        <Text style={styles.secTitle}>{t(language, 'complianceDocs')}</Text>
+        {(q.data?.complianceDocuments || []).length === 0 ? (
+          <Text style={styles.meta}>No compliance documents uploaded yet.</Text>
+        ) : (
+          (q.data?.complianceDocuments || []).map((doc: any) => (
+            <View key={doc.id} style={styles.docRow}>
+              <Text style={styles.docType}>{doc.type}</Text>
+              <StatusPill status={doc.quarantined ? 'QUARANTINED' : doc.verificationStatus} />
+            </View>
+          ))
+        )}
+      </Card>
+
+      <Card>
+        <Text style={styles.secTitle}>{t(language, 'requestCorrection')}</Text>
+        {corrMsg ? <Text style={{ color: COLORS.success, fontSize: 12, marginBottom: 8 }}>{corrMsg}</Text> : null}
+        <View style={{ flexDirection: 'row', gap: 6, marginBottom: 10 }}>
+          {(['emergencyContact', 'phone', 'address'] as const).map(f => (
+            <Pressable key={f} onPress={() => setCorrField(f)} style={[styles.chip, corrField === f && styles.chipActive]}>
+              <Text style={[styles.chipText, corrField === f && styles.chipTextActive]}>{f}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Field label="Requested New Value" value={corrVal} onChangeText={setCorrVal} />
+        <PrimaryButton label={t(language, 'requestCorrection')} variant="secondary" onPress={submitCorrection} />
+      </Card>
+
+      <Card>
+        <Text style={styles.secTitle}>{t(language, 'emergencyContacts')}</Text>
+        <Text style={styles.disclaimer}>{t(language, 'emergencyDisclaimer')}</Text>
+        {(q.data?.emergencyContacts || []).map((c: any, idx: number) => (
+          <PrimaryButton
+            key={idx}
+            label={`Call ${c.label}: ${c.phone}`}
+            variant="secondary"
+            onPress={() => Linking.openURL(`tel:${c.phone}`)}
+          />
+        ))}
+      </Card>
+
+      <PrimaryButton label={t(language, 'syncStatus')} variant="secondary" onPress={() => router.push('/sync')} />
+      <PrimaryButton label={t(language, 'logoutButton')} variant="danger" onPress={logout} />
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: COLORS.bg },
+  content: { padding: SPACING.md },
+  name: { fontSize: 20, fontWeight: '800', color: COLORS.navy },
+  secTitle: { fontSize: 15, fontWeight: '800', color: COLORS.navy, marginBottom: 6 },
+  meta: { fontSize: 13, color: COLORS.textMuted, marginTop: 4 },
+  disclaimer: { fontSize: 12, color: COLORS.warning, marginBottom: 8 },
+  chip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.bg },
+  chipActive: { backgroundColor: COLORS.navy, borderColor: COLORS.navy },
+  chipText: { fontSize: 12, fontWeight: '700', color: COLORS.text },
+  chipTextActive: { color: '#FFFFFF' },
+  switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 14 },
+  docRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderColor: COLORS.bg },
+  docType: { fontSize: 13, fontWeight: '600', color: COLORS.text }
+});
