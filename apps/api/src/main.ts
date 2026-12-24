@@ -79,7 +79,7 @@ async function main() {
   app.enableCors({
     origin: (origin: string | undefined, cb: (err: Error | null, allow?: boolean) => void) => {
       if (!origin || cfg.appOrigins.includes(origin)) return cb(null, true);
-      return cb(new Error('Origin not allowed by CORS'));
+      return cb(null, false);
     },
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS']
