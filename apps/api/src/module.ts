@@ -24,6 +24,7 @@ import { ComplianceController, MaintenanceController, MaintenanceService } from 
 import { NotificationsController, NotificationsService } from './notifications';
 import { ImportsController, IntegrationsController, IntegrationsService } from './integrations';
 import { AnalyticsController, AnalyticsService, ReportsController } from './analytics';
+import { AdminDriverAppController, DriverAppController, DriverAppService } from './driver-app';
 
 @Module({
   controllers: [
@@ -60,6 +61,8 @@ import { AnalyticsController, AnalyticsService, ReportsController } from './anal
     ImportsController,
     AnalyticsController,
     ReportsController,
+    DriverAppController,
+    AdminDriverAppController,
     ResourceController
   ],
   providers: [
@@ -86,7 +89,8 @@ import { AnalyticsController, AnalyticsService, ReportsController } from './anal
     MaintenanceService,
     NotificationsService,
     IntegrationsService,
-    AnalyticsService
+    AnalyticsService,
+    DriverAppService
   ]
 })
 export class AppModule {}

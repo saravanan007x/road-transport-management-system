@@ -82,6 +82,38 @@ export class TrackingService {
       })
     ]);
 
+    const tripIds = activeTrips.map(t => t.id);
+    const recentDriverObs = tripIds.length > 0
+      ? await this.db.driverLocationObservation.findMany({
+          where: { companyId: actor.companyId, tripId: { in: tripIds } },
+          orderBy: { recordedAt: 'desc' },
+          take: 200
+        })
+      : [];
+    const latestByTrip = new Map<string, typeof recentDriverObs[number]>();
+    for (const obs of recentDriverObs) {
+      if (!latestByTrip.has(obs.tripId)) latestByTrip.set(obs.tripId, obs);
+    }
+    const nowMs = Date.now();
+    const STALE_THRESHOLD_MS = 15 * 60 * 1000;
+    const enrichedTrips = activeTrips.map(t => {
+      const obs = latestByTrip.get(t.id);
+      return {
+        ...t,
+        driverAppLocation: obs ? {
+          latitude: Number(obs.latitude),
+          longitude: Number(obs.longitude),
+          accuracyMeters: obs.accuracyMeters != null ? Number(obs.accuracyMeters) : null,
+          speedKmh: obs.speedKmh != null ? Number(obs.speedKmh) : null,
+          recordedAt: obs.recordedAt,
+          receivedAt: obs.receivedAt,
+          isOfflineBuffered: obs.isOfflineBuffered,
+          source: obs.source,
+          isStale: nowMs - obs.recordedAt.getTime() > STALE_THRESHOLD_MS
+        } : null
+      };
+    });
+
     return {
       metrics: {
         activeTrips: activeTrips.length,
@@ -91,7 +123,7 @@ export class TrackingService {
         tripsAwaitingDelivery: awaitingDelivery,
         openExceptions: openIncidents
       },
-      activeTrips,
+      activeTrips: enrichedTrips,
       recentEvents
     };
   }

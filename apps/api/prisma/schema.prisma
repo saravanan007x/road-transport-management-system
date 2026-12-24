@@ -74,20 +74,30 @@ model Company {
   integrationConfigs IntegrationConfig[]
   integrationEventLogs IntegrationEventLog[]
   importJobs ImportJob[]
+  mobileDeviceSessions MobileDeviceSession[]
+  tripAssignmentAcknowledgements TripAssignmentAcknowledgement[]
+  driverLocationObservations DriverLocationObservation[]
+  driverProfileCorrectionRequests DriverProfileCorrectionRequest[]
+  mobileSyncReceipts MobileSyncReceipt[]
 }
 model User {
   id String @id @default(uuid())
   companyId String?
   company Company? @relation(fields:[companyId], references:[id])
   email String @unique
+  phone String?
   name String
   passwordHash String
   platformAdmin Boolean @default(false)
   active Boolean @default(true)
   roleId String?
   role Role? @relation(fields:[roleId], references:[id])
+  driverId String? @unique
+  driver Driver? @relation(fields:[driverId], references:[id])
+  preferredLanguage String @default("en")
   branches UserBranch[]
   sessions Session[]
+  mobileDeviceSessions MobileDeviceSession[]
   resets PasswordReset[]
   assignedEnquiries Enquiry[] @relation("EnquiryAssignee")
   notificationPreferences NotificationPreference[]
@@ -95,6 +105,7 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([companyId, active])
+  @@index([companyId, phone])
 }
 model Role {
   id String @id @default(uuid())
@@ -119,6 +130,7 @@ model Session {
   revokedAt DateTime?
   ip String?
   userAgent String?
+  mobileDeviceSession MobileDeviceSession?
   createdAt DateTime @default(now())
   @@index([userId,expiresAt])
 }
@@ -364,6 +376,12 @@ model Driver {
   driverAdvances DriverAdvance[]
   driverSettlements DriverSettlement[]
   paymentTransactions PaymentTransaction[]
+  mobileUser User?
+  mobileDeviceSessions MobileDeviceSession[]
+  tripAcknowledgements TripAssignmentAcknowledgement[]
+  locationObservations DriverLocationObservation[]
+  profileCorrectionRequests DriverProfileCorrectionRequest[]
+  mobileSyncReceipts MobileSyncReceipt[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@unique([companyId,code])
@@ -1066,6 +1084,8 @@ model Trip {
   documents Document[]
   returnMovements ReturnMovement[]
   expenses TripExpense[]
+  acknowledgements TripAssignmentAcknowledgement[]
+  driverLocationObservations DriverLocationObservation[]
   driverAdvances DriverAdvance[]
   driverSettlements DriverSettlement[]
   hireAgreement VehicleHireAgreement?
@@ -1195,11 +1215,15 @@ model TrackingEvent {
   trip Trip @relation(fields:[tripId],references:[id],onDelete:Cascade)
   consignmentId String?
   tripStopId String?
+  driverId String?
   reportedAt DateTime
   recordedAt DateTime @default(now())
   location String
   latitude Decimal? @db.Decimal(10,7)
   longitude Decimal? @db.Decimal(10,7)
+  accuracyMeters Decimal? @db.Decimal(8,2)
+  speedKmh Decimal? @db.Decimal(6,2)
+  headingDeg Decimal? @db.Decimal(6,2)
   status String
   remarks String?
   source String
@@ -1259,6 +1283,11 @@ model DeliveryRecord {
   podReviewedById String?
   podReviewedAt DateTime?
   podReviewNotes String?
+  submittedViaMobile Boolean @default(false)
+  signatureData String?
+  deviceCapturedAt DateTime?
+  captureLatitude Decimal? @db.Decimal(10,7)
+  captureLongitude Decimal? @db.Decimal(10,7)
   recordedById String?
   documents Document[]
   createdAt DateTime @default(now())
@@ -2144,4 +2173,113 @@ model ImportJob {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([companyId,entityType,createdAt])
+}
+
+// --- Phase 7: Driver Mobile Application Models (Modules 26-35) ---
+
+model MobileDeviceSession {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  userId String
+  user User @relation(fields:[userId],references:[id])
+  driverId String
+  driver Driver @relation(fields:[driverId],references:[id])
+  sessionId String @unique
+  session Session @relation(fields:[sessionId],references:[id],onDelete:Cascade)
+  deviceId String
+  deviceName String?
+  platform String @default("android")
+  appVersion String?
+  pushToken String?
+  pushProvider String?
+  lastSeenAt DateTime @default(now())
+  lastSyncAt DateTime?
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([companyId,driverId,revokedAt])
+  @@index([companyId,deviceId])
+}
+
+model TripAssignmentAcknowledgement {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  tripId String
+  trip Trip @relation(fields:[tripId],references:[id],onDelete:Cascade)
+  driverId String
+  driver Driver @relation(fields:[driverId],references:[id])
+  status String
+  reason String?
+  respondedAt DateTime @default(now())
+  deviceTimestamp DateTime?
+  clientOperationId String?
+  createdAt DateTime @default(now())
+  @@unique([companyId,clientOperationId])
+  @@index([companyId,tripId,respondedAt])
+  @@index([companyId,driverId,respondedAt])
+}
+
+model DriverLocationObservation {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  tripId String
+  trip Trip @relation(fields:[tripId],references:[id],onDelete:Cascade)
+  driverId String
+  driver Driver @relation(fields:[driverId],references:[id])
+  vehicleId String?
+  clientEventId String
+  latitude Decimal @db.Decimal(10,7)
+  longitude Decimal @db.Decimal(10,7)
+  accuracyMeters Decimal? @db.Decimal(8,2)
+  speedKmh Decimal? @db.Decimal(6,2)
+  headingDeg Decimal? @db.Decimal(6,2)
+  recordedAt DateTime
+  receivedAt DateTime @default(now())
+  isOfflineBuffered Boolean @default(false)
+  source String @default("DRIVER_APP_GPS")
+  @@unique([companyId,driverId,clientEventId])
+  @@index([companyId,tripId,recordedAt])
+  @@index([companyId,driverId,recordedAt])
+}
+
+model DriverProfileCorrectionRequest {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  driverId String
+  driver Driver @relation(fields:[driverId],references:[id])
+  requestedByUserId String
+  fieldName String
+  currentValue String?
+  requestedValue String
+  reason String?
+  status String @default("PENDING")
+  reviewedById String?
+  reviewedAt DateTime?
+  reviewNotes String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([companyId,driverId,status])
+}
+
+model MobileSyncReceipt {
+  id String @id @default(uuid())
+  companyId String
+  company Company @relation(fields:[companyId],references:[id])
+  driverId String
+  driver Driver @relation(fields:[driverId],references:[id])
+  clientOperationId String
+  operationType String
+  entityType String?
+  entityId String?
+  status String
+  httpStatus Int @default(200)
+  message String?
+  responsePayload Json @default("{}")
+  processedAt DateTime @default(now())
+  @@unique([companyId,driverId,clientOperationId])
+  @@index([companyId,driverId,processedAt])
 }
