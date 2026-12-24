@@ -1,5 +1,13 @@
 {
   "name": "webd3-transport-erp", "private": true, "workspaces": ["apps/*"],
-  "scripts": {"dev": "concurrently -n api,web \"npm run dev -w @webd3/api\" \"npm run dev -w @webd3/web\"", "lint": "eslint apps/api/src apps/web/src", "check": "npm run lint && npm run check -w @webd3/api && npm run check -w @webd3/web && npm run check -w @webd3/driver"},
+  "scripts": {
+    "dev": "concurrently -n api,web,customer \"npm run dev -w @webd3/api\" \"npm run dev -w @webd3/web\" \"npm run dev -w @webd3/customer\"",
+    "dev:api": "npm run dev -w @webd3/api",
+    "dev:web": "npm run dev -w @webd3/web",
+    "dev:customer": "npm run dev -w @webd3/customer",
+    "dev:driver": "npm run start -w @webd3/driver",
+    "lint": "eslint apps/api/src apps/web/src apps/customer/src",
+    "check": "npm run lint && npm run check -w @webd3/api && npm run check -w @webd3/web && npm run check -w @webd3/customer && npm run check -w @webd3/driver"
+  },
   "devDependencies": {"@eslint/js": "^9.39.2", "concurrently": "^9.1.2", "eslint": "^9.39.2", "typescript-eslint": "^8.46.4"}
 }

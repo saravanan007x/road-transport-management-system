@@ -1,0 +1,17 @@
+{
+  "name": "Web D3 Transport Customer Portal",
+  "short_name": "Web D3 Portal",
+  "description": "Self-service freight quotations, shipment bookings, live tracking, POD documents, invoices, and support.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
