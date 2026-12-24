@@ -80,7 +80,7 @@ async function cleanupCompany(companyId: string) {
   await db.company.delete({ where: { id: companyId } });
 }
 
-describe.sequential('Phase 3 Transportation Operations PostgreSQL API integration', () => {
+describe('Phase 3 Transportation Operations PostgreSQL API integration', () => {
   beforeAll(async () => {
     const parsed = new URL(testUrl);
     if (parsed.hostname !== '127.0.0.1' || parsed.port !== '55432' || parsed.pathname !== '/webd3_transport_test' || process.env.DATABASE_URL !== testUrl) {
