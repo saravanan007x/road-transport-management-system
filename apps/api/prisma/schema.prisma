@@ -845,6 +845,8 @@ model Booking {
   @@unique([companyId,bookingNumber])
   @@index([companyId,branchId,status])
   @@index([companyId,readyForDispatch])
+  @@index([companyId,bookingDate])
+  @@index([companyId,customerId,status])
 }
 
 model BookingCharge {
@@ -1075,6 +1077,9 @@ model Trip {
   @@index([companyId,branchId,status])
   @@index([companyId,vehicleId,status])
   @@index([companyId,driverId,status])
+  @@index([companyId,plannedDepartureAt])
+  @@index([companyId,actualDepartureAt])
+  @@index([companyId,financialSettlementStatus])
 }
 
 model TripStop {
@@ -1262,6 +1267,7 @@ model DeliveryRecord {
   @@index([companyId,branchId,outcome])
   @@index([companyId,podStatus])
   @@index([consignmentId,attemptNumber])
+  @@index([companyId,arrivalAt])
 }
 
 model OperationalIncident {
@@ -1303,6 +1309,7 @@ model OperationalIncident {
   @@unique([companyId,incidentNumber])
   @@index([companyId,branchId,status])
   @@index([companyId,tripId])
+  @@index([companyId,incidentAt])
 }
 
 model ReturnMovement {
@@ -1451,6 +1458,7 @@ model JournalLine {
   description String?
   @@index([ledgerAccountId])
   @@index([tripId])
+  @@index([journalEntryId,ledgerAccountId])
 }
 
 model TripExpense {
@@ -1500,6 +1508,7 @@ model TripExpense {
   @@unique([companyId,expenseNumber])
   @@index([companyId,tripId,status])
   @@index([companyId,isFuel,vehicleId])
+  @@index([companyId,expenseDate,status])
 }
 
 model DriverAdvance {
@@ -1655,6 +1664,7 @@ model VendorBill {
   @@unique([companyId,transporterId,vendorInvoiceNumber])
   @@index([companyId,transporterId,status])
   @@index([companyId,dueDate])
+  @@index([companyId,billDate,status])
 }
 
 model VendorBillLine {
@@ -1720,6 +1730,7 @@ model FreightInvoice {
   @@unique([companyId,invoiceNumber])
   @@index([companyId,customerId,status])
   @@index([companyId,dueDate])
+  @@index([companyId,invoiceDate,status])
 }
 
 model FreightInvoiceLine {
@@ -1777,6 +1788,7 @@ model PaymentTransaction {
   @@index([companyId,direction,partyType])
   @@index([companyId,customerId])
   @@index([companyId,transporterId])
+  @@index([companyId,paymentDate,direction])
 }
 
 model PaymentAllocation {

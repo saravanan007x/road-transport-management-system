@@ -45,15 +45,12 @@ export async function assertMakerChecker(tx: Prisma.TransactionClient, companyId
 }
 
 export async function ensureDefaultAccounts(tx: Prisma.TransactionClient, companyId: string) {
+  await tx.ledgerAccount.createMany({
+    data: DEFAULT_ACCOUNTS.map(def => ({ companyId, ...def, system: true })),
+    skipDuplicates: true
+  });
   const existing = await tx.ledgerAccount.findMany({ where: { companyId } });
-  const map = new Map(existing.map(a => [a.code, a]));
-  for (const def of DEFAULT_ACCOUNTS) {
-    if (!map.has(def.code)) {
-      const created = await tx.ledgerAccount.create({ data: { companyId, ...def, system: true } });
-      map.set(created.code, created);
-    }
-  }
-  return map;
+  return new Map(existing.map(a => [a.code, a]));
 }
 
 export function validateBalancedLines(lines: JournalLineInput[]) {

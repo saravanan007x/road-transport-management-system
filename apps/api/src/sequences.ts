@@ -94,31 +94,22 @@ export async function nextDocumentNumber(
   const lrTerm = typeof prefs.lrTerminology === 'string' && ['LR', 'GR', 'BILTY'].includes(prefs.lrTerminology) ? prefs.lrTerminology : 'LR';
   const defaultPrefix = opts.prefixOverride || (docType === 'LR' ? lrTerm : DEFAULT_PREFIXES[docType]);
 
-  // Ensure sequence row exists using upsert (safe under concurrency)
-  const existing = await tx.documentSequence.findUnique({
-    where: { companyId_branchKey_docType_financialYear: { companyId, branchKey, docType, financialYear: fy } }
+  // Ensure sequence row exists using INSERT ... ON CONFLICT DO NOTHING (createMany skipDuplicates)
+  // so concurrent first-time sequence initialization never aborts the surrounding PostgreSQL transaction (25P02).
+  await tx.documentSequence.createMany({
+    data: [{
+      companyId,
+      branchId: opts.branchId || null,
+      branchKey,
+      docType,
+      financialYear: fy,
+      prefix: defaultPrefix,
+      padding: 4,
+      nextNumber: 1,
+      terminology: docType === 'LR' ? lrTerm : null
+    }],
+    skipDuplicates: true
   });
-
-  if (!existing) {
-    try {
-      await tx.documentSequence.create({
-        data: {
-          companyId,
-          branchId: opts.branchId || null,
-          branchKey,
-          docType,
-          financialYear: fy,
-          prefix: defaultPrefix,
-          padding: 4,
-          nextNumber: 1,
-          terminology: docType === 'LR' ? lrTerm : null
-        }
-      });
-    } catch (e) {
-      // Ignore P2002 race when two concurrent transactions initialize the same sequence simultaneously
-      if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')) throw e;
-    }
-  }
 
   // Atomic increment inside transaction guarantees strictly unique, non-reused numbers under concurrency
   const updated = await tx.documentSequence.update({
