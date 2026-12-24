@@ -8,5 +8,6 @@ Get-Content -LiteralPath $file | ForEach-Object {
 }
 if ($env:DATABASE_URL -notmatch '127\.0\.0\.1:55432/webd3_transport_test') { throw 'Refusing to start against a non-test database' }
 $env:NODE_ENV = 'test'
+$env:APP_ORIGIN = 'http://127.0.0.1:5173,http://localhost:5173'
 Set-Location (Join-Path $PSScriptRoot '..')
 npm run dev -w @webd3/api
