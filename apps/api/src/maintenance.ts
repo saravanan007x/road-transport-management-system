@@ -481,6 +481,18 @@ export class MaintenanceService {
       const sch = await this.db.maintenanceSchedule.findFirst({ where: { id: d.scheduleId, companyId: actor.companyId, vehicleId: vehicle.id } });
       if (!sch) throw new BadRequestException('Invalid maintenance schedule');
     }
+    if (d.incidentId) {
+      const inc = await this.db.operationalIncident.findFirst({ where: { id: d.incidentId, companyId: actor.companyId } });
+      if (!inc) throw new BadRequestException('Invalid incident reference');
+    }
+    if (d.tripId) {
+      const trp = await this.db.trip.findFirst({ where: { id: d.tripId, companyId: actor.companyId } });
+      if (!trp) throw new BadRequestException('Invalid trip reference');
+    }
+    if (d.cashBankAccountId) {
+      const acc = await this.db.cashBankAccount.findFirst({ where: { id: d.cashBankAccountId, companyId: actor.companyId } });
+      if (!acc) throw new BadRequestException('Invalid cash/bank account reference');
+    }
 
     return this.db.$transaction(async tx => {
       const seq = await nextDocumentNumber(tx, actor.companyId, 'WORK_ORDER', { branchId: branch.id, branchCode: branch.code });

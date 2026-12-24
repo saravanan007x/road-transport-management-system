@@ -357,9 +357,10 @@ export class PaymentsService {
     checkUuid(customerId);
     const customer = await this.db.customer.findFirst({ where: { id: customerId, companyId: actor.companyId } });
     if (!customer) throw new NotFoundException();
+    if (customer.branchId) requireBranch(actor, customer.branchId);
     const [invoices, receipts] = await Promise.all([
-      this.db.freightInvoice.findMany({ where: { companyId: actor.companyId, customerId, status: { not: 'CANCELLED' }, invoiceType: { not: 'PRO_FORMA' } }, orderBy: { invoiceDate: 'asc' } }),
-      this.db.paymentTransaction.findMany({ where: { companyId: actor.companyId, customerId }, orderBy: { paymentDate: 'asc' } })
+      this.db.freightInvoice.findMany({ where: { companyId: actor.companyId, ...branchWhere(actor), customerId, status: { not: 'CANCELLED' }, invoiceType: { not: 'PRO_FORMA' } }, orderBy: { invoiceDate: 'asc' } }),
+      this.db.paymentTransaction.findMany({ where: { companyId: actor.companyId, ...branchWhere(actor), customerId }, orderBy: { paymentDate: 'asc' } })
     ]);
     const totalBilledM = invoices.reduce((s, i) => s + (i.invoiceType === 'CREDIT_NOTE' ? -toMicros(i.totalAmount.toString()) : toMicros(i.totalAmount.toString())), 0n);
     const totalReceiptsM = receipts.reduce((s, r) => s + (r.direction === 'REFUND' ? -toMicros(r.amount.toString()) : toMicros(r.amount.toString())), 0n);

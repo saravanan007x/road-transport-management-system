@@ -194,6 +194,23 @@ export class InvoicingService {
       if (!orig) throw new BadRequestException('Invalid original invoice reference');
     }
 
+    // Strict tenant ownership validation for all line references (blocks cross-tenant ID injection)
+    const refBookingIds = [...new Set(d.lines.map(l => l.bookingId).filter(Boolean) as string[])];
+    if (refBookingIds.length) {
+      const cnt = await this.db.booking.count({ where: { id: { in: refBookingIds }, companyId: actor.companyId } });
+      if (cnt !== refBookingIds.length) throw new BadRequestException('Invalid booking reference in invoice lines');
+    }
+    const refCnIds = [...new Set(d.lines.map(l => l.consignmentId).filter(Boolean) as string[])];
+    if (refCnIds.length) {
+      const cnt = await this.db.consignment.count({ where: { id: { in: refCnIds }, companyId: actor.companyId } });
+      if (cnt !== refCnIds.length) throw new BadRequestException('Invalid consignment reference in invoice lines');
+    }
+    const refTripIds = [...new Set(d.lines.map(l => l.tripId).filter(Boolean) as string[])];
+    if (refTripIds.length) {
+      const cnt = await this.db.trip.count({ where: { id: { in: refTripIds }, companyId: actor.companyId } });
+      if (cnt !== refTripIds.length) throw new BadRequestException('Invalid trip reference in invoice lines');
+    }
+
     // Prevent duplicate invoicing of the same booking or consignment on active TAX_INVOICEs
     if (d.invoiceType === 'TAX_INVOICE') {
       const cnIds = d.lines.map(l => l.consignmentId).filter(Boolean) as string[];

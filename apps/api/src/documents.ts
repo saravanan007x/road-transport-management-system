@@ -7,6 +7,7 @@ import { Db } from './db';
 import { actorFromRequest, checkUuid, requireBranch, requirePermission } from './security';
 import { financialYearLabel } from './sequences';
 import { createSignedDocumentToken, getStorageProvider, MalwareScanResult, sanitizeFilename, scanUploadedBuffer, sha256Hex, validateDocumentFile, verifySignedDocumentToken } from './storage';
+import { recordQuarantinedUpload } from './logger';
 
 export { MalwareScanResult, scanUploadedBuffer };
 
@@ -198,18 +199,25 @@ export class DocumentsController {
     const company = await this.db.company.findUnique({ where: { id: actor.companyId }, select: { financialYearStart: true, preferences: true } });
     const prefs = (company?.preferences || {}) as Record<string, any>;
 
-    // Quarantine infected files or un-scanned files when mandatory scanning is enforced
+    // Quarantine infected files, failed scans when a scanner is configured, or unscanned files when mandatory scanning is enforced
+    const scannerConfigured = Boolean(process.env.CLAMAV_HOST || process.env.MALWARE_SCANNER_URL);
     let quarantined = false;
     let quarantineReason: string | null = null;
     if (scan.status === 'INFECTED') {
       quarantined = true;
       quarantineReason = scan.detail || 'Flagged as unsafe by malware scanner';
-      if (prefs.quarantineInfected !== true) {
+      recordQuarantinedUpload();
+      if (prefs.quarantineInfected !== true && !scannerConfigured) {
         throw new BadRequestException('File rejected by security scanner');
       }
-    } else if (prefs.requireMalwareScanForRelease === true && scan.status !== 'CLEAN') {
+    } else if (scan.status === 'SCAN_FAILED') {
+      quarantined = true;
+      quarantineReason = scan.detail || 'Malware scanner unavailable or scan failed; quarantined until rescanned';
+      recordQuarantinedUpload();
+    } else if ((prefs.requireMalwareScanForRelease === true || scannerConfigured) && scan.status !== 'CLEAN') {
       quarantined = true;
       quarantineReason = scan.detail || 'Pending mandatory malware scan verification';
+      recordQuarantinedUpload();
     }
 
     const storage = getStorageProvider();
@@ -492,6 +500,33 @@ export class DocumentsController {
     return safe;
   }
 
+  @Post(':id/rescan')
+  async rescan(@Req() req: Request, @Param('id') id: string) {
+    const actor = await actorFromRequest(this.db, req);
+    requirePermission(actor, 'documents.quarantine');
+    checkUuid(id);
+    const doc = await this.db.document.findFirst({ where: { id, companyId: actor.companyId } });
+    if (!doc) throw new NotFoundException();
+    if (doc.branchId) requireBranch(actor, doc.branchId);
+    const storage = getStorageProvider(doc.storageProvider === 'S3' ? 'S3' : 'LOCAL');
+    const buf = await storage.getBuffer(doc.storagePath);
+    const scan = await scanUploadedBuffer(buf, doc.originalName);
+    const quarantined = scan.status !== 'CLEAN';
+    const quarantineReason = scan.status === 'CLEAN' ? null : (scan.detail || `Scan status: ${scan.status}`);
+    const updated = await this.db.$transaction(async tx => {
+      const row = await tx.document.update({
+        where: { id },
+        data: { scanStatus: scan.status, quarantined, quarantineReason }
+      });
+      await tx.documentAccessLog.create({
+        data: { companyId: actor.companyId, documentId: id, actorId: actor.id, actorName: actor.name, action: 'RESCAN', detail: { scanStatus: scan.status, quarantined } }
+      });
+      return row;
+    });
+    const { storagePath: _sp, ...safe } = updated;
+    return safe;
+  }
+
   @Post(':id/signed-url')
   async createSignedUrl(@Req() req: Request, @Param('id') id: string) {
     const actor = await actorFromRequest(this.db, req);
@@ -500,8 +535,8 @@ export class DocumentsController {
     const row = await this.db.document.findFirst({ where: { id, companyId: actor.companyId } });
     if (!row) throw new NotFoundException();
     if (row.branchId) requireBranch(actor, row.branchId);
-    if (row.quarantined && !actor.permissions.includes('documents.quarantine')) {
-      throw new ForbiddenException('Quarantined document cannot be accessed');
+    if (row.quarantined) {
+      throw new ForbiddenException('Quarantined document cannot be shared via signed URL');
     }
     const expiresAtMs = Date.now() + 5 * 60 * 1000;
     const token = createSignedDocumentToken({ documentId: row.id, companyId: actor.companyId, actorId: actor.id, expiresAtMs });
@@ -515,8 +550,16 @@ export class DocumentsController {
   async downloadSigned(@Param('token') token: string, @Res() res: Response) {
     const payload = verifySignedDocumentToken(token);
     if (!payload) throw new ForbiddenException('Invalid or expired signed document link');
+    // Re-validate actor authorization so deactivated users or revoked roles cannot use previously issued signed links
+    const issuingUser = await this.db.user.findFirst({
+      where: { id: payload.actorId, companyId: payload.companyId, active: true },
+      include: { role: true, company: true }
+    });
+    if (!issuingUser || (issuingUser.company && !issuingUser.company.active) || !issuingUser.role?.permissions.includes('documents.read')) {
+      throw new ForbiddenException('Document access authorization has been revoked');
+    }
     const row = await this.db.document.findFirst({ where: { id: payload.documentId, companyId: payload.companyId } });
-    if (!row || row.quarantined) throw new NotFoundException();
+    if (!row || row.quarantined || row.archivedAt) throw new NotFoundException();
     const storage = getStorageProvider(row.storageProvider === 'S3' ? 'S3' : 'LOCAL');
     const stream = await storage.getStream(row.storagePath);
     res.setHeader('Content-Type', row.mimeType);

@@ -244,6 +244,18 @@ export class VendorFinanceService {
     const tr = await this.db.transporter.findFirst({ where: { id: d.transporterId, companyId: actor.companyId } });
     if (!tr) throw new BadRequestException('Invalid transporter');
 
+    // Strict tenant validation for every referenced trip and hire agreement
+    const refTrips = [...new Set(d.lines.map(l => l.tripId).filter(Boolean) as string[])];
+    if (refTrips.length) {
+      const cnt = await this.db.trip.count({ where: { id: { in: refTrips }, companyId: actor.companyId } });
+      if (cnt !== refTrips.length) throw new BadRequestException('Invalid trip reference in vendor bill lines');
+    }
+    const refHires = [...new Set(d.lines.map(l => l.hireAgreementId).filter(Boolean) as string[])];
+    if (refHires.length) {
+      const cnt = await this.db.vehicleHireAgreement.count({ where: { id: { in: refHires }, companyId: actor.companyId } });
+      if (cnt !== refHires.length) throw new BadRequestException('Invalid hire agreement reference in vendor bill lines');
+    }
+
     // Prevent duplicate vendor payable for the same hire agreement
     const hireIds = d.lines.map(l => l.hireAgreementId).filter(Boolean) as string[];
     if (hireIds.length) {

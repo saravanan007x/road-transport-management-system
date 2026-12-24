@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import { createReadStream, promises as fs } from 'fs';
+import { createConnection } from 'net';
 import { join, resolve } from 'path';
 import { Readable } from 'stream';
 import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
@@ -7,6 +8,7 @@ import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3
 export interface MalwareScanResult {
   status: 'CLEAN' | 'NOT_SCANNED' | 'INFECTED' | 'SCAN_FAILED';
   detail?: string;
+  scanner?: string;
 }
 
 export type MalwareScannerFn = (buffer: Buffer, filename: string) => Promise<MalwareScanResult>;
@@ -17,15 +19,75 @@ export function registerMalwareScannerHook(fn: MalwareScannerFn | null) {
   customScannerHook = fn;
 }
 
+/**
+ * Streams a buffer to a ClamAV daemon (`clamd`) over TCP using the standard `zINSTREAM\0` protocol.
+ * Never treats an unreachable, timed-out, or erroring scanner as CLEAN.
+ */
+export function scanWithClamdTcp(
+  buffer: Buffer,
+  opts: { host: string; port: number; timeoutMs?: number }
+): Promise<MalwareScanResult> {
+  const timeoutMs = opts.timeoutMs ?? Number(process.env.CLAMAV_TIMEOUT_MS || 8000);
+  return new Promise(resolveResult => {
+    let settled = false;
+    const finish = (res: MalwareScanResult) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolveResult(res);
+    };
+
+    const socket = createConnection({ host: opts.host, port: opts.port });
+    const chunks: Buffer[] = [];
+    socket.setTimeout(timeoutMs);
+
+    socket.on('timeout', () => finish({ status: 'SCAN_FAILED', scanner: 'CLAMAV_TCP', detail: `ClamAV scan timed out after ${timeoutMs}ms` }));
+    socket.on('error', err => finish({ status: 'SCAN_FAILED', scanner: 'CLAMAV_TCP', detail: `ClamAV connection error: ${err.message}` }));
+    socket.on('data', chunk => chunks.push(chunk));
+
+    socket.on('connect', () => {
+      socket.write('zINSTREAM\0');
+      const chunkSize = 64 * 1024;
+      for (let offset = 0; offset < buffer.length; offset += chunkSize) {
+        const slice = buffer.subarray(offset, Math.min(offset + chunkSize, buffer.length));
+        const lenBuf = Buffer.alloc(4);
+        lenBuf.writeUInt32BE(slice.length, 0);
+        socket.write(lenBuf);
+        socket.write(slice);
+      }
+      const zero = Buffer.alloc(4);
+      zero.writeUInt32BE(0, 0);
+      socket.write(zero);
+    });
+
+    socket.on('end', () => {
+      const reply = Buffer.concat(chunks).toString('utf8').replace(/\0/g, '').trim();
+      if (/^stream:\s*OK$/i.test(reply)) {
+        return finish({ status: 'CLEAN', scanner: 'CLAMAV_TCP', detail: reply });
+      }
+      if (/FOUND$/i.test(reply)) {
+        return finish({ status: 'INFECTED', scanner: 'CLAMAV_TCP', detail: reply });
+      }
+      return finish({ status: 'SCAN_FAILED', scanner: 'CLAMAV_TCP', detail: reply || 'Empty response from ClamAV' });
+    });
+  });
+}
+
 export async function scanUploadedBuffer(buffer: Buffer, filename = 'upload'): Promise<MalwareScanResult> {
   if (customScannerHook) {
     return customScannerHook(buffer, filename);
+  }
+  const clamHost = process.env.CLAMAV_HOST;
+  if (clamHost) {
+    const clamPort = Number(process.env.CLAMAV_PORT || 3310);
+    return scanWithClamdTcp(buffer, { host: clamHost, port: clamPort });
   }
   const scannerUrl = process.env.MALWARE_SCANNER_URL;
   if (scannerUrl) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
+      const timeoutMs = Number(process.env.MALWARE_SCANNER_TIMEOUT_MS || 5000);
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
       const res = await fetch(scannerUrl, {
         method: 'POST',
         headers: { 'content-type': 'application/octet-stream', 'x-filename': sanitizeFilename(filename) },
@@ -33,17 +95,17 @@ export async function scanUploadedBuffer(buffer: Buffer, filename = 'upload'): P
         signal: controller.signal
       });
       clearTimeout(timer);
-      if (!res.ok) return { status: 'SCAN_FAILED', detail: `Scanner returned HTTP ${res.status}` };
+      if (!res.ok) return { status: 'SCAN_FAILED', scanner: 'HTTP_GATEWAY', detail: `Scanner returned HTTP ${res.status}` };
       const body = (await res.json()) as { status?: string; detail?: string };
       if (body.status === 'CLEAN' || body.status === 'INFECTED') {
-        return { status: body.status, detail: body.detail };
+        return { status: body.status, scanner: 'HTTP_GATEWAY', detail: body.detail };
       }
-      return { status: 'SCAN_FAILED', detail: 'Unexpected scanner response format' };
+      return { status: 'SCAN_FAILED', scanner: 'HTTP_GATEWAY', detail: 'Unexpected scanner response format' };
     } catch (err) {
-      return { status: 'SCAN_FAILED', detail: (err as Error).message };
+      return { status: 'SCAN_FAILED', scanner: 'HTTP_GATEWAY', detail: (err as Error).message };
     }
   }
-  return { status: 'NOT_SCANNED', detail: 'Configure MALWARE_SCANNER_URL or external antivirus hook before production use' };
+  return { status: 'NOT_SCANNED', scanner: 'NONE', detail: 'Configure CLAMAV_HOST or MALWARE_SCANNER_URL before production use' };
 }
 
 const MAGIC_CHECKS: Record<string, (b: Buffer) => boolean> = {
@@ -82,6 +144,7 @@ export interface FileStorageProvider {
   readonly providerName: 'LOCAL' | 'S3';
   put(companyId: string, buffer: Buffer, mimeType: string): Promise<string>;
   getStream(storagePath: string): Promise<Readable>;
+  getBuffer(storagePath: string): Promise<Buffer>;
   deleteSafe(storagePath: string): Promise<void>;
 }
 
@@ -101,9 +164,26 @@ class LocalFileStorage implements FileStorageProvider {
     return createReadStream(storagePath);
   }
 
+  async getBuffer(storagePath: string): Promise<Buffer> {
+    return fs.readFile(storagePath);
+  }
+
   async deleteSafe(storagePath: string): Promise<void> {
     await fs.unlink(storagePath).catch(() => {});
   }
+}
+
+export function buildS3PutParams(companyId: string, buffer: Buffer, mimeType: string, env: NodeJS.ProcessEnv = process.env) {
+  const sse = env.S3_SERVER_SIDE_ENCRYPTION || 'AES256';
+  return {
+    Bucket: env.S3_BUCKET || '',
+    Key: `${companyId}/${randomUUID()}`,
+    Body: buffer,
+    ContentType: mimeType,
+    ServerSideEncryption: sse as 'AES256' | 'aws:kms',
+    ...(sse === 'aws:kms' && env.S3_KMS_KEY_ID ? { SSEKMSKeyId: env.S3_KMS_KEY_ID } : {}),
+    Metadata: { tenant: companyId }
+  };
 }
 
 class S3FileStorage implements FileStorageProvider {
@@ -121,14 +201,21 @@ class S3FileStorage implements FileStorageProvider {
   }
 
   async put(companyId: string, buffer: Buffer, mimeType: string): Promise<string> {
-    const key = `${companyId}/${randomUUID()}`;
-    await this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: buffer, ContentType: mimeType }));
-    return key;
+    const params = buildS3PutParams(companyId, buffer, mimeType);
+    await this.client.send(new PutObjectCommand(params));
+    return params.Key;
   }
 
   async getStream(storagePath: string): Promise<Readable> {
     const out = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: storagePath }));
     return out.Body as Readable;
+  }
+
+  async getBuffer(storagePath: string): Promise<Buffer> {
+    const stream = await this.getStream(storagePath);
+    const parts: Buffer[] = [];
+    for await (const chunk of stream) parts.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    return Buffer.concat(parts);
   }
 
   async deleteSafe(): Promise<void> {
@@ -162,7 +249,7 @@ export function verifySignedDocumentToken(token: string): { documentId: string; 
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
   try {
     const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as { documentId: string; companyId: string; actorId: string; expiresAtMs: number };
-    if (!parsed.documentId || !parsed.companyId || !parsed.expiresAtMs || parsed.expiresAtMs < Date.now()) return null;
+    if (!parsed.documentId || !parsed.companyId || !parsed.actorId || !parsed.expiresAtMs || parsed.expiresAtMs < Date.now()) return null;
     return parsed;
   } catch {
     return null;

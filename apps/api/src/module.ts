@@ -19,7 +19,7 @@ import { DriverAdvancesController, DriverSettlementsController, DriversFinanceSe
 import { VehicleHireController, VendorBillsController, VendorFinanceService } from './vendor-finance';
 import { InvoicesController, InvoicingService } from './invoicing';
 import { FinanceReportsController, PaymentsController, PaymentsService } from './payments';
-import { HealthController } from './logger';
+import { HealthController, OpsDiagnosticsController } from './logger';
 import { ComplianceController, MaintenanceController, MaintenanceService } from './maintenance';
 import { NotificationsController, NotificationsService } from './notifications';
 import { ImportsController, IntegrationsController, IntegrationsService } from './integrations';
@@ -52,6 +52,7 @@ import { AnalyticsController, AnalyticsService, ReportsController } from './anal
     PaymentsController,
     FinanceReportsController,
     HealthController,
+    OpsDiagnosticsController,
     MaintenanceController,
     ComplianceController,
     NotificationsController,
