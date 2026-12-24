@@ -11,7 +11,7 @@ const text = (n = 160) => z.string().trim().min(1).max(n);
 const optional = (n = 160) => z.string().trim().max(n).nullish();
 const date = z.string().datetime({ offset: true }).nullish();
 const money = z.union([z.string().regex(/^\d{1,14}(\.\d{1,2})?$/),z.number().nonnegative()]).nullish();
-const object = z.record(z.unknown()).optional();
+const object = z.record(z.string(), z.unknown()).optional();
 const schemas = {
   branches: z.object({ code: text(30), name: text(), address: text(500), city: optional(), state: optional(), pinCode: z.string().regex(/^\d{6}$/), phone: optional(30), email: z.string().email().nullish(), managerId: z.string().uuid().nullish(), settings: object }),
   masters: z.object({ type: z.enum(['vehicle_type','body_type','ownership_type','fuel_type','goods_category','packaging_type','weight_unit','volume_unit','city','state','pickup_location','delivery_location','route','payment_method','payment_terms','expense_category','freight_charge_category','document_type','tax_profile','numbering_sequence']), code: text(40), name: text(), metadata: object }),
@@ -26,7 +26,7 @@ const searchable: Record<Resource,string[]> = { branches:['code','name','city'],
 function parse<T extends z.ZodTypeAny>(schema: T, value: unknown, partial = false): z.infer<T> {
   const result = (partial ? (schema as unknown as z.ZodObject<any>).partial() : schema).safeParse(value);
   if (!result.success) throw new BadRequestException(result.error.flatten());
-  return result.data;
+  return result.data as z.infer<T>;
 }
 function prismaError(error: unknown): never {
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') throw new ConflictException('Code or identifier already exists in this company');

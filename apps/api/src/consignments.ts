@@ -95,7 +95,7 @@ const sequenceSchema = z.object({
 function parse<T extends z.ZodTypeAny>(schema: T, value: unknown, partial = false): z.infer<T> {
   const res = (partial ? (schema as unknown as z.ZodObject<any>).partial() : schema).safeParse(value);
   if (!res.success) throw new BadRequestException(res.error.flatten());
-  return res.data;
+  return res.data as z.infer<T>;
 }
 
 @Injectable()

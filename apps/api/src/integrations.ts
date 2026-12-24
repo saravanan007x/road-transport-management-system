@@ -23,8 +23,8 @@ const integrationSchema = z.object({
   provider: z.string().trim().regex(/^[a-z0-9_-]{2,50}$/i),
   displayName: z.string().trim().min(1).max(160),
   endpointUrl: z.string().url().nullish().or(z.literal('')),
-  config: z.record(z.unknown()).default({}),
-  credentials: z.record(z.string()).optional(),
+  config: z.record(z.string(), z.unknown()).default({}),
+  credentials: z.record(z.string(), z.string()).optional(),
   enabled: z.boolean().default(true),
   rateLimitPerMin: z.number().int().min(1).max(5000).default(60),
   generateWebhookSecret: z.boolean().optional()
@@ -33,7 +33,7 @@ const integrationSchema = z.object({
 const webhookPayloadSchema = z.object({
   externalEventId: z.string().trim().min(1).max(120),
   eventType: z.string().trim().min(1).max(80),
-  payload: z.record(z.unknown()).default({})
+  payload: z.record(z.string(), z.unknown()).default({})
 });
 
 export const IMPORT_ENTITIES = ['CUSTOMERS', 'TRANSPORTERS', 'VEHICLES', 'DRIVERS', 'MASTERS', 'RATE_CARDS', 'OPENING_BALANCES'] as const;
