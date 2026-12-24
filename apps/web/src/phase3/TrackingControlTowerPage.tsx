@@ -120,8 +120,24 @@ export function TrackingControlTowerPage({ me, branchId, onNavigate }: { me: Me;
                   <tr key={t.id} className="border-t hover:bg-slate-50">
                     <td className="p-4 font-semibold">{t.tripNumber}<div className="text-xs text-slate-500">{t.originCity} → {t.destinationCity}</div></td>
                     <td className="p-4">{t.vehicle?.registrationNumber}<div className="text-xs text-slate-500">{t.driver?.name} · {t.driver?.phone}</div></td>
-                    <td className="p-4">{t.lastReportedLocation || 'Not reported yet'}{t.isDelayed && <div className="text-xs text-red-700 flex items-center gap-1 mt-0.5"><AlertTriangle size={12} /> Delayed: {t.delayReason || 'Behind schedule'}</div>}</td>
-                    <td className="p-4"><span className="badge bg-slate-100 text-slate-700">{t.lastLocationSource === 'GPS_WEBHOOK' ? 'GPS VERIFIED' : (t.lastLocationSource || 'MANUAL').replaceAll('_', ' ')}</span></td>
+                    <td className="p-4">
+                      <div>{t.lastReportedLocation || 'Not reported yet'}</div>
+                      {t.driverAppLocation && (
+                        <div className="text-xs text-slate-600 mt-0.5">
+                          Driver GPS: {t.driverAppLocation.latitude.toFixed(4)}, {t.driverAppLocation.longitude.toFixed(4)}
+                          {t.driverAppLocation.accuracyMeters != null ? ` (±${Math.round(t.driverAppLocation.accuracyMeters)}m)` : ''}
+                          {' · '}{fmtDate(t.driverAppLocation.recordedAt)}
+                          {t.driverAppLocation.isStale && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">STALE</span>}
+                          {t.driverAppLocation.isOfflineBuffered && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">Buffered</span>}
+                        </div>
+                      )}
+                      {t.isDelayed && <div className="text-xs text-red-700 flex items-center gap-1 mt-0.5"><AlertTriangle size={12} /> Delayed: {t.delayReason || 'Behind schedule'}</div>}
+                    </td>
+                    <td className="p-4">
+                      <span className={`badge ${t.lastLocationSource === 'GPS_WEBHOOK' ? 'bg-emerald-100 text-emerald-800' : t.lastLocationSource === 'DRIVER_APP_GPS' ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-700'}`}>
+                        {t.lastLocationSource === 'GPS_WEBHOOK' ? 'VEHICLE GPS' : t.lastLocationSource === 'DRIVER_APP_GPS' ? 'DRIVER APP GPS' : (t.lastLocationSource || 'MANUAL').replaceAll('_', ' ')}
+                      </span>
+                    </td>
                     <td className="p-4"><StatusBadge status={t.status} /></td>
                     <td className="p-4 text-right space-x-3">
                       <button className="text-navy-700 font-semibold hover:underline" onClick={() => openTrip(t)}>Update / Timeline</button>

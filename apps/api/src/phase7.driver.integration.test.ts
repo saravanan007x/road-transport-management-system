@@ -23,7 +23,6 @@ describeDb('Phase 7 Driver Mobile Application (Modules 26-35) PostgreSQL Integra
   const driverPwd = 'DriverSecure#2026!';
 
   let branchA = '';
-  let branchB = '';
   let customerA = '';
   let vehicleA1 = '';
   let vehicleA2 = '';
@@ -35,7 +34,6 @@ describeDb('Phase 7 Driver Mobile Application (Modules 26-35) PostgreSQL Integra
   let tripA2Id = '';
   let tripA1LegId = '';
   let driverA1Phone = '';
-  let driverA1Email = '';
   let driverA1Token = '';
 
   beforeAll(async () => {
@@ -68,7 +66,7 @@ describeDb('Phase 7 Driver Mobile Application (Modules 26-35) PostgreSQL Integra
     await ownerB.post('/api/auth/login').send({ email: `p7b-${suffix}@example.test`, password: adminPwd }).expect(200);
 
     branchA = (await ownerA.post('/api/branches').send({ code: 'PNQ', name: 'Pune HQ', address: 'Chakan', city: 'Pune', state: 'MH', pinCode: '411001' }).expect(201)).body.id;
-    branchB = (await ownerB.post('/api/branches').send({ code: 'DEL', name: 'Delhi HQ', address: 'Okhla', city: 'Delhi', state: 'DL', pinCode: '110020' }).expect(201)).body.id;
+    await ownerB.post('/api/branches').send({ code: 'DEL', name: 'Delhi HQ', address: 'Okhla', city: 'Delhi', state: 'DL', pinCode: '110020' }).expect(201);
 
     customerA = (await ownerA.post('/api/customers').send({ branchId: branchA, code: 'P7C1', legalName: 'Kalyani Auto Ltd', displayName: 'Kalyani Auto', category: 'Manufacturer' }).expect(201)).body.id;
     vehicleA1 = (await ownerA.post('/api/vehicles').send({ branchId: branchA, registrationNumber: `MH12D7${suffix.slice(-3).toUpperCase()}1`, vehicleType: '32FT', ownershipType: 'OWNED', loadCapacity: '15000', odometer: 32000 }).expect(201)).body.id;
@@ -103,7 +101,6 @@ describeDb('Phase 7 Driver Mobile Application (Modules 26-35) PostgreSQL Integra
     // 1. Admin activates Driver A1 mobile account
     const act = (await ownerA.post(`/api/admin/driver-app/drivers/${driverA1Id}/activate`).send({ preferredLanguage: 'ta' }).expect(201)).body;
     expect(act.activationToken).toBeTruthy();
-    driverA1Email = act.email;
 
     // Cross-tenant admin cannot activate Driver A1
     await ownerB.post(`/api/admin/driver-app/drivers/${driverA1Id}/activate`).send({}).expect(404);
