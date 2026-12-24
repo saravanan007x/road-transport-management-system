@@ -1,0 +1,80 @@
+<#
+.SYNOPSIS
+  Reproducibly builds the Web D3 Driver Android APK using project-scoped JDK 17 and Android SDK paths.
+.DESCRIPTION
+  Does NOT modify system-wide Windows environment variables. Pins JAVA_HOME to JDK 17 for this build session,
+  runs `npx expo prebuild --platform android`, writes android/local.properties, and compiles the APK via Gradle.
+#>
+[CmdletBinding()]
+param(
+  [ValidateSet('development', 'staging', 'production')]
+  [string]$AppEnv = 'development',
+
+  [string]$ApiUrl = 'http://10.0.2.2:3000/api',
+
+  [ValidateSet('assembleDebug', 'assembleRelease')]
+  [string]$GradleTask = 'assembleDebug',
+
+  [string]$Jdk17Home = 'C:\Program Files\Java\jdk-17',
+
+  [string]$AndroidSdkDir = "$env:LOCALAPPDATA\Android\Sdk",
+
+  [switch]$CleanPrebuild
+)
+
+$ErrorActionPreference = 'Stop'
+
+if (-not (Test-Path (Join-Path $Jdk17Home 'bin\java.exe'))) {
+  throw "JDK 17 not found at $Jdk17Home. Install JDK 17 and pass -Jdk17Home."
+}
+if (-not (Test-Path $AndroidSdkDir)) {
+  throw "Android SDK not found at $AndroidSdkDir. Install Android SDK and pass -AndroidSdkDir."
+}
+
+$env:JAVA_HOME = $Jdk17Home
+$env:ANDROID_HOME = $AndroidSdkDir
+$env:ANDROID_SDK_ROOT = $AndroidSdkDir
+$env:PATH = "$(Join-Path $Jdk17Home 'bin');$(Join-Path $AndroidSdkDir 'platform-tools');$env:PATH"
+$env:GRADLE_OPTS = '-Djava.net.preferIPv4Stack=true -Xmx2048m'
+$env:EXPO_PUBLIC_APP_ENV = $AppEnv
+$env:EXPO_PUBLIC_API_URL = $ApiUrl
+
+$repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
+$driverDir = Join-Path $repoRoot 'apps\driver'
+Set-Location $driverDir
+
+Write-Host "[android-build] JAVA_HOME=$env:JAVA_HOME"
+& (Join-Path $Jdk17Home 'bin\java.exe') -version
+Write-Host "[android-build] ANDROID_HOME=$env:ANDROID_HOME | APP_ENV=$AppEnv | TASK=$GradleTask"
+
+$prebuildArgs = @('expo', 'prebuild', '--platform', 'android', '--no-install')
+if ($CleanPrebuild) { $prebuildArgs += '--clean' }
+Write-Host "[android-build] Running npx $($prebuildArgs -join ' ') ..."
+& npx @prebuildArgs
+if ($LASTEXITCODE -ne 0) { throw "expo prebuild failed with exit code $LASTEXITCODE" }
+
+$androidDir = Join-Path $driverDir 'android'
+$escapedSdk = $AndroidSdkDir -replace '\\', '\\'
+[System.IO.File]::WriteAllText((Join-Path $androidDir 'local.properties'), "sdk.dir=$escapedSdk`n", (New-Object System.Text.UTF8Encoding($false)))
+
+$wrapperProps = Join-Path $androidDir 'gradle\wrapper\gradle-wrapper.properties'
+if (Test-Path $wrapperProps) {
+  $wText = (Get-Content -Path $wrapperProps -Raw) -replace 'networkTimeout=\d+', 'networkTimeout=60000'
+  [System.IO.File]::WriteAllText($wrapperProps, $wText, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+Set-Location $androidDir
+Write-Host "[android-build] Running .\gradlew.bat $GradleTask --no-daemon ..."
+& .\gradlew.bat $GradleTask --no-daemon
+if ($LASTEXITCODE -ne 0) { throw "Gradle $GradleTask failed with exit code $LASTEXITCODE" }
+
+$apkVariant = if ($GradleTask -eq 'assembleRelease') { 'release' } else { 'debug' }
+$apkDir = Join-Path $androidDir "app\build\outputs\apk\$apkVariant"
+$apks = Get-ChildItem -Path $apkDir -Filter '*.apk' -ErrorAction SilentlyContinue
+if (-not $apks) { throw "No APK found in $apkDir after Gradle succeeded" }
+
+foreach ($apk in $apks) {
+  $sizeMb = [Math]::Round($apk.Length / 1MB, 2)
+  $sha = (Get-FileHash -Path $apk.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+  Write-Host "[android-build] SUCCESS: $($apk.FullName) ($sizeMb MB, sha256=$sha)"
+}

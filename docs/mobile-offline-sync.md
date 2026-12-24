@@ -1,0 +1,44 @@
+# Web D3 Driver Mobile App — Offline Synchronization & GPS Policy
+
+## 1. Local SQLite Storage (`apps/driver/src/offline/database.ts`)
+
+The mobile app maintains a WAL-mode SQLite database (`webd3_driver_offline.db`) containing strictly non-secret operational data:
+
+| Table | Purpose | Retention & Cleanup |
+|---|---|---|
+| `cached_trips` | Latest server snapshot of the authenticated driver's trips for offline viewing | Wiped immediately on logout, session revocation, or user switch |
+| `sync_queue` | Durable outbound queue with client-generated UUID (`client_operation_id`), `operation_type`, `trip_id`, `payload_json`, `status`, `retry_count`, `next_retry_at`, `last_error`, `device_timestamp` | Preserved across app restarts; wiped on logout/account switch |
+| `gps_buffer` | Local queue of authorized active-trip GPS points (`client_event_id`, lat/lng, accuracy, speed, heading, `recorded_at`, `is_offline_buffered`) | Marked `synced = 1` upon server acceptance; wiped on logout |
+
+Authentication tokens are **never** stored in SQLite; they live exclusively in Android Keystore via `expo-secure-store`.
+
+---
+
+## 2. Ordered Dependency Synchronization (`apps/driver/src/offline/syncEngine.ts`)
+
+When connectivity returns or the driver taps **Sync Pending Queue Now** in the Sync Center:
+
+1. **GPS Batch Flush**: Unsynced `gps_buffer` rows are grouped per `tripId` and posted to `POST /api/driver/trips/:id/locations/batch`.
+   - Duplicate `clientEventId` values are safely deduplicated by PostgreSQL unique constraint `(companyId, driverId, clientEventId)`.
+   - If the server returns `4xx` (trip completed or assignment revoked), buffered points for that trip are retired cleanly so the device does not retry indefinitely.
+2. **Operational Queue Flush**: Eligible `PENDING` / `FAILED` items in `sync_queue` are sorted by strict dependency priority (`orderSyncOperations`):
+   `TRIP_ACKNOWLEDGE` → `LOADING_ACK` → `TRIP_EVENT` → `LOCATION_BATCH` → `DELIVERY_SUBMIT` → `EXPENSE_SUBMIT` → `ADVANCE_REQUEST` → `INCIDENT_REPORT`
+   and posted to `POST /api/driver/sync/batch`.
+3. **Bounded Exponential Backoff**: Transient network failures increment `retry_count` and schedule `next_retry_at` at `15s → 30s → 60s → 120s → 240s → 480s` (capped at 8 minutes).
+4. **Server-Authoritative Conflict Resolution**:
+   - `APPLIED`: Server committed the operation and recorded a `MobileSyncReceipt`.
+   - `DUPLICATE`: Client retried after an interrupted response; server returned the original `MobileSyncReceipt` without creating duplicate deliveries, expenses, advances, or incidents.
+   - `CONFLICT` / `REJECTED`: Backend rejected an outdated or invalid operation (e.g., trip already completed/reassigned, or over-delivery quantity). The item is **never silently deleted** — it is marked `CONFLICT` with the exact backend explanation inside the Sync Center so the driver can coordinate with the transport office.
+
+---
+
+## 3. Authorized GPS Collection & Privacy Policy
+
+- **Explicit Consent & Active-Trip Scope**: GPS collection starts **only** when the driver taps **Start Trip GPS Sharing** on an authorized active dispatched trip (`DISPATCHED`, `IN_TRANSIT`, `AT_STOP`, `OUT_FOR_DELIVERY`, `ON_HOLD`) and grants Android foreground/background permissions.
+- **Visible Foreground Service**: Background tracking runs with a persistent Android foreground notification (`Web D3 Trip Tracking Active`) and an in-app green active banner.
+- **Accuracy & Stale Safeguards**:
+  - Points worse than `100m` accuracy are filtered before buffering.
+  - Driver-device coordinates are stored with `source: 'DRIVER_APP_GPS'` (explicitly distinct from `GPS_WEBHOOK` third-party vehicle trackers and `MANUAL_CALL` updates).
+  - The Admin Control Tower flags any driver GPS observation older than **15 minutes** with a visible **`STALE`** badge and flags offline-uploaded points as **`Buffered`**.
+- **Automatic Stop Triggers**: Tracking stops immediately when the driver taps Stop, the trip finishes, the driver signs out, or the backend revokes the session/assignment.
+- **Known Android OS Limitations**: Aggressive OEM battery savers (Xiaomi MIUI, Oppo ColorOS, Vivo Funtouch, Realme, Samsung Sleeping Apps) may pause background location services if the user force-stops the app or leaves battery optimization enabled. Drivers should exempt `Web D3 Driver` from OEM battery restrictions during active trips. **Real-device foreground and background endurance testing on physical Android hardware is required before guaranteeing continuous tracking in production.**
