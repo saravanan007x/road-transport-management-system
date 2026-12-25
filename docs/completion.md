@@ -106,3 +106,14 @@ Before deploying to a live customer production environment, the deployment team 
 - **Remaining Production Blockers (Pre-Phase 9)**:
   - Live Docker/Nginx staging bring-up with TLS certificates, ClamAV, and private S3/KMS object storage (Docker CLI not installed on dev host).
   - Physical Android device testing, external payment gateway activation (if required), Chartered Accountant statutory tax sign-off, and client UAT sign-off.
+
+
+## Phase 9 — Final System Audit, Madurai Demo & Commercial Release Candidate Summary
+- **Isolated Demo Environment**: `apps/api/scripts/seed-madurai-demo.ts` (`Vaigai Roadlines Pvt Ltd (Demo)`, 6 branches: Madurai/Chennai/Coimbatore/Trichy/Salem/Bengaluru, 12 role accounts, `--reset` safe demo-only cleanup, live screenshots in `docs/screenshots/`).
+- **Automated Verification (Complete Phase 1–9 Regression)**:
+  - `npm run check`: 0 ESLint errors, 4/4 workspace builds, **70/70 unit tests passed**.
+  - `npm run test:integration -w @webd3/api`: **28/28 passed across 10 PostgreSQL suites (Phases 1–9)**.
+  - Playwright E2E: **20/20 active browser tests passed** (`@webd3/web` 19/19 + `@webd3/customer` 1/1).
+  - Encrypted DR Drill: AES-256-CBC `pg_dump` (`1,481,602` bytes) restored into disposable DB with exact row-count match (`9|274|113|242|5`).
+  - Multi-App Load Benchmark: 200 concurrent requests across Admin, Customer Portal, and Driver APIs → **264.6 req/s**, **0 errors**, `p50=55.3 ms`, `p95=235.8 ms`, `p99=381.8 ms`.
+- **Release Decision**: **STAGING RELEASE CANDIDATE (NO-GO FOR LIVE PRODUCTION CUTOVER)** until Docker staging bring-up, physical Android handset acceptance, Chartered Accountant tax sign-off, and formal Client UAT sign-off are completed (see `docs/release-readiness.md`).

@@ -7,12 +7,15 @@
 #>
 [CmdletBinding()]
 param(
+  [ValidateSet('emulator', 'physical_device', 'staging', 'production')]
+  [string]$Profile = 'emulator',
+
   [ValidateSet('development', 'staging', 'production')]
   [string]$AppEnv = 'development',
 
-  [string]$ApiUrl = 'http://10.0.2.2:3000/api',
+  [string]$ApiUrl = '',
 
-  [ValidateSet('assembleDebug', 'assembleRelease')]
+  [ValidateSet('assembleDebug', 'assembleRelease', 'bundleRelease')]
   [string]$GradleTask = 'assembleDebug',
 
   [string]$Jdk17Home = 'C:\Program Files\Java\jdk-17',
@@ -30,6 +33,17 @@ if (-not (Test-Path (Join-Path $Jdk17Home 'bin\java.exe'))) {
 if (-not (Test-Path $AndroidSdkDir)) {
   throw "Android SDK not found at $AndroidSdkDir. Install Android SDK and pass -AndroidSdkDir."
 }
+
+if (-not $ApiUrl) {
+  $ApiUrl = switch ($Profile) {
+    'emulator'        { 'http://10.0.2.2:3000/api' }
+    'physical_device' { 'http://127.0.0.1:3001/api' } # Use with: adb reverse tcp:3001 tcp:3001
+    'staging'         { 'https://staging-api.example.com/api' }
+    'production'      { 'https://api.example.com/api' }
+  }
+}
+if ($Profile -eq 'staging' -and $AppEnv -eq 'development') { $AppEnv = 'staging' }
+if ($Profile -eq 'production' -and $AppEnv -eq 'development') { $AppEnv = 'production' }
 
 $env:JAVA_HOME = $Jdk17Home
 $env:ANDROID_HOME = $AndroidSdkDir
