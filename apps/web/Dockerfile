@@ -7,7 +7,7 @@ COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY apps/customer/package.json apps/customer/package.json
 COPY apps/driver/package.json apps/driver/package.json
-RUN npm ci --ignore-scripts
+RUN npm ci --workspace=@webd3/web --include-workspace-root --ignore-scripts
 
 COPY apps/web apps/web
 RUN npm run build -w @webd3/web

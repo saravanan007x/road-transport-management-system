@@ -36,6 +36,7 @@ async function main() {
       const cid = existingCo.id;
       await db.customerSupportMessage.deleteMany({ where: { ticket: { companyId: cid } } });
       await db.customerSupportTicket.deleteMany({ where: { companyId: cid } });
+      await db.documentSequence.deleteMany({ where: { companyId: cid } });
       await db.customerPaymentReport.deleteMany({ where: { companyId: cid } });
       await db.maintenanceWorkOrder.deleteMany({ where: { companyId: cid } });
       await db.workshop.deleteMany({ where: { companyId: cid } });
@@ -403,6 +404,20 @@ async function main() {
           ]
         }
       }
+    });
+
+    // 14. Advance DocumentSequence counters past seeded demo numbers so new operational records never collide
+    const fy = '2026-27';
+    const seqTypes: Array<[string, string]> = [
+      ['ENQUIRY', 'ENQ'], ['QUOTATION', 'QTN'], ['BOOKING', 'BKG'], ['CONSIGNMENT', 'CN'], ['LR', 'LR'],
+      ['TRIP', 'TRP'], ['DELIVERY', 'DEL'], ['INVOICE', 'INV'], ['ADVANCE', 'ADV'], ['EXPENSE', 'EXP'],
+      ['WORK_ORDER', 'MWO'], ['SUPPORT_TICKET', 'TKT']
+    ];
+    await db.documentSequence.createMany({
+      data: [mdu, chn, cbe].flatMap(br => seqTypes.map(([docType, prefix]) => ({
+        companyId: company.id, branchId: br.id, branchKey: br.id, docType, financialYear: fy, prefix, padding: 4, nextNumber: 10
+      }))),
+      skipDuplicates: true
     });
 
     console.log('Seeded Madurai Regional Demo Company: Vaigai Roadlines Pvt Ltd (Demo)');

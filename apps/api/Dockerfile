@@ -1,13 +1,15 @@
-# Stage 1: Build NestJS API and Prisma Client
+# Stage 1: Build NestJS API and Prisma Client (Alpine linux-musl-openssl-3.0.x)
 FROM node:22-alpine AS builder
 WORKDIR /app
+
+RUN apk add --no-cache openssl
 
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY apps/customer/package.json apps/customer/package.json
 COPY apps/driver/package.json apps/driver/package.json
-RUN npm ci --ignore-scripts
+RUN npm ci --workspace=@webd3/api --include-workspace-root
 
 COPY apps/api apps/api
 RUN npm run db:generate -w @webd3/api && npm run build -w @webd3/api
@@ -24,7 +26,7 @@ COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY apps/customer/package.json apps/customer/package.json
 COPY apps/driver/package.json apps/driver/package.json
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+RUN npm ci --omit=dev --workspace=@webd3/api --include-workspace-root --ignore-scripts && npm cache clean --force
 
 COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=builder /app/node_modules/prisma ./node_modules/prisma
