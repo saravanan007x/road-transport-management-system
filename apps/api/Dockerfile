@@ -5,7 +5,9 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
-RUN npm ci
+COPY apps/customer/package.json apps/customer/package.json
+COPY apps/driver/package.json apps/driver/package.json
+RUN npm ci --ignore-scripts
 
 COPY apps/api apps/api
 RUN npm run db:generate -w @webd3/api && npm run build -w @webd3/api
@@ -20,9 +22,14 @@ RUN apk add --no-cache openssl curl
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
-RUN npm ci --omit=dev && npm cache clean --force
+COPY apps/customer/package.json apps/customer/package.json
+COPY apps/driver/package.json apps/driver/package.json
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 
 COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=builder /app/node_modules/prisma ./node_modules/prisma
+COPY --from=builder /app/node_modules/@prisma ./node_modules/@prisma
+COPY --from=builder /app/node_modules/.bin/prisma ./node_modules/.bin/prisma
 COPY --from=builder /app/apps/api/prisma ./apps/api/prisma
 COPY --from=builder /app/apps/api/dist ./apps/api/dist
 

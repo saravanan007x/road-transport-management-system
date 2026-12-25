@@ -6,7 +6,8 @@ COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY apps/customer/package.json apps/customer/package.json
-RUN npm ci
+COPY apps/driver/package.json apps/driver/package.json
+RUN npm ci --ignore-scripts
 
 COPY apps/customer apps/customer
 RUN npm run build -w @webd3/customer

@@ -117,3 +117,9 @@ Before deploying to a live customer production environment, the deployment team 
   - Encrypted DR Drill: AES-256-CBC `pg_dump` (`1,481,602` bytes) restored into disposable DB with exact row-count match (`9|274|113|242|5`).
   - Multi-App Load Benchmark: 200 concurrent requests across Admin, Customer Portal, and Driver APIs → **264.6 req/s**, **0 errors**, `p50=55.3 ms`, `p95=235.8 ms`, `p99=381.8 ms`.
 - **Release Decision**: **STAGING RELEASE CANDIDATE (NO-GO FOR LIVE PRODUCTION CUTOVER)** until Docker staging bring-up, physical Android handset acceptance, Chartered Accountant tax sign-off, and formal Client UAT sign-off are completed (see `docs/release-readiness.md`).
+
+
+### Phase 9 Follow-Up Audit Update (Migration Reconciliation, 33-Advisory Exposure & Dockerfile Fixes)
+- **Migration Count Reconciled**: Confirmed 8 disk migrations and clean-slate deploy (`8|8|0` on fresh disposable DB `webd3_clean_mig_verify`); the 9th row on `webd3_transport_test` was a historical Phase 2 rolled-back attempt (`20261224120000_phase2_sales_booking`, `rolled_back_at IS NOT NULL`).
+- **Dockerfile Fixes**: Fixed all 3 Dockerfiles (`apps/api`, `apps/web`, `apps/customer`) to include all 4 workspace `package.json` manifests for `npm ci` lockfile parity and bundled Prisma CLI into `apps/api/Dockerfile` runner for offline `migrate deploy`.
+- **Host / Hardware Verification Status**: Re-verified `DOCKER_NOT_INSTALLED` (staging container live bring-up remains blocked on a Docker host) and `adb devices -l` = `0` attached devices (physical Android handset execution remains blocked pending hardware, while the `physical_device` profile APK targeting `http://127.0.0.1:3001/api` via `adb reverse` was compiled locally).

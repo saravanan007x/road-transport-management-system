@@ -32,3 +32,19 @@ flowchart LR
 4. **Known Operational Limitations (Intentional Boundaries)**:
    - External SMS, WhatsApp, email SMTP, GPS hardware webhook providers, online payment gateways, and government GST e-Invoice / E-Way Bill portals operate through documented integration boundaries and manual verification workflows until real provider credentials are provisioned.
    - The double-entry sub-ledger is a transportation finance sub-ledger with Tally/accounting export mappings, not a statutory GST return filing replacement.
+
+
+## Migration Discrepancy Forensic Reconciliation (8 vs 9)
+- **Disk Migrations (`apps/api/prisma/migrations/`)**: Exactly **8** migration directories (`20261224000000_initial` through `20261224480000_phase8_customer_portal`).
+- **Why `_prisma_migrations` showed 9 rows on `webd3_transport_test`**: Direct SQL inspection (`SELECT migration_name, finished_at IS NOT NULL, rolled_back_at IS NOT NULL FROM _prisma_migrations`) confirmed 8 successfully applied migrations plus 1 historical rolled-back row (`20261224120000_phase2_sales_booking`, `rolled_back_at IS NOT NULL`) from Phase 2 development.
+- **Clean-Slate Verification**: Deployed all 8 migrations onto a fresh disposable PostgreSQL database (`webd3_clean_mig_verify`), confirming `total = 8`, `applied = 8`, `rolled_back = 0`, then dropped the disposable database.
+
+## Complete 33-Advisory Dependency Exposure Breakdown
+- **`@webd3/api` (NestJS Runtime), `@webd3/web` (Admin ERP), `@webd3/customer` (Customer Portal PWA)**: **0 runtime advisories**.
+- **Prisma CLI Dev Tooling (4 HIGH)**: `prisma`, `@prisma/config`, `deepmerge-ts`, `effect` — build/migration CLI only (`npx prisma`), never loaded in NestJS runtime (`@prisma/client`).
+- **Expo SDK 52 CLI / Metro Build Chain (25 advisories: 1 CRITICAL `tar`, 5 HIGH `@expo/cli`, `@xmldom/xmldom`, `cacache`, `image-size`, `postcss`, 19 MODERATE)**: developer/CI build host only, not shipped inside the compiled Android APK runtime; remediation requires a major Expo SDK 52 → 58 React Native upgrade scheduled separately.
+- **`react-native-svg` Transitive Chain (4 advisories: 2 HIGH `css-select`, `domutils`; 2 MODERATE `css-what`, `react-native-svg`)**: `react-native-svg` is used solely to render the driver's own local signature polyline SVG path (never parses untrusted external CSS/HTML), so selector DoS is not reachable from untrusted input.
+
+## Dockerfile Hardening Fixes Applied
+- Updated `apps/api/Dockerfile`, `apps/web/Dockerfile`, and `apps/customer/Dockerfile` to copy all 4 workspace `package.json` manifests (`api`, `web`, `customer`, `driver`) before `npm ci --ignore-scripts` so workspace lockfile resolution succeeds cleanly in Docker.
+- Copied `node_modules/prisma`, `node_modules/@prisma`, and `node_modules/.bin/prisma` into `apps/api/Dockerfile` `runner` stage so `npx prisma migrate deploy` runs completely offline inside `read_only: true` staging containers.
