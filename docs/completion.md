@@ -93,3 +93,16 @@ Before deploying to a live customer production environment, the deployment team 
 6. **Live External Integrations (Client Decision)**: Configure actual customer credentials for SMTP email, SMS/WhatsApp providers, GPS telematics webhooks, bank/UPI feeds, and (if contracted) NIC IRP e-invoice / e-way bill GSP APIs.
 7. **Prisma CLI & Expo CLI Advisory Tracking**: `@webd3/api` and `@webd3/web` retain **0 production runtime advisories** (4 `prisma@6.19.3` CLI-only advisories); adding Expo SDK 52 introduced 25 transitive Expo CLI / Metro build-time advisories (29 total across monorepo, 0 inside compiled API/Web/APK runtime). Track Prisma 7.x/8.x and Expo SDK 53+ (React 19) upgrades in a future toolchain wave.
 8. **Physical Android Device Verification (Mobile Production Blocker)**: `adb devices -l` had zero attached physical handsets during automated build verification; real-device testing of camera POD capture, foreground/background GPS endurance under OEM battery optimizations, biometric prompt, and physical network drop-off offline sync is required before field rollout. Release APK signing must use a privately stored production keystore (never committed to Git).
+
+
+## Phase 8 — Customer Portal PWA (Modules 36–45) Completion Summary
+- **Workspace**: `apps/customer` (`@webd3/customer`) on port `5174` (React 18.3.1, Vite 8.4.6, Tailwind CSS 3.4, TanStack Query 5, React Router 7.18.8, strict static-only PWA service worker).
+- **Schema Migration**: `20261224480000_phase8_customer_portal` (8 total non-destructive migrations).
+- **Automated Verification**:
+  - `npm run check`: 0 ESLint errors, all 4 workspaces built cleanly, **70 unit tests passed** (60 API + 4 Web + 2 Customer + 4 Driver).
+  - `npm run test:integration -w @webd3/api`: **27/27 passed across all 9 PostgreSQL suites (Phases 1–8)**, including full cross-app lifecycle (Customer Portal → Admin ERP → Driver App → Admin ERP → Customer Portal) and 2-tenant + cross-customer IDOR/RBAC/revocation verification.
+  - `npm run test:e2e -w @webd3/customer`: Passed across desktop, tablet, and mobile viewports + public tracking link + Tamil language switch + Shipment Viewer finance gating.
+  - Dependency audit: **0 runtime advisories** in `@webd3/api`, `@webd3/web`, and `@webd3/customer` (`react-router-dom` upgraded to `^7.18.8`; 33 remaining advisories are Prisma CLI / Expo CLI build-time dev dependencies).
+- **Remaining Production Blockers (Pre-Phase 9)**:
+  - Live Docker/Nginx staging bring-up with TLS certificates, ClamAV, and private S3/KMS object storage (Docker CLI not installed on dev host).
+  - Physical Android device testing, external payment gateway activation (if required), Chartered Accountant statutory tax sign-off, and client UAT sign-off.

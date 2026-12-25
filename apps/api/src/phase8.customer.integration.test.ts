@@ -5,7 +5,6 @@ import { INestApplication } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import { AppModule } from './module';
-import { Db } from './db';
 import { clearCustomerPortalRateLimits } from './customer-portal';
 
 const hasDb = Boolean(process.env.TEST_DATABASE_URL || process.env.DATABASE_URL);
@@ -13,7 +12,6 @@ const describeDb = hasDb ? describe : describe.skip;
 
 describeDb('Phase 8 Customer Portal — Cross-App End-to-End & Security Isolation Integration', () => {
   let app: INestApplication;
-  let db: Db;
   let api: any;
   const suffix = Date.now().toString(36);
 
@@ -23,7 +21,6 @@ describeDb('Phase 8 Customer Portal — Cross-App End-to-End & Security Isolatio
     app = await NestFactory.create(AppModule, { logger: false });
     app.use(cookieParser());
     await app.init();
-    db = app.get(Db);
     api = request(app.getHttpServer());
   }, 30000);
 

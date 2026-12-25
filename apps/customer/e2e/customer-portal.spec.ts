@@ -41,10 +41,10 @@ test('Phase 8 Customer Portal: complete responsive E2E workflow across desktop, 
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await page.getByLabel('Work Email').fill(custEmail);
   await page.getByLabel('Password').fill(pass);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.locator('form').getByRole('button', { name: 'Sign in' }).click();
 
   await expect(page.getByText('Transportation Overview')).toBeVisible({ timeout: 15000 });
-  await expect(page.getByText('Zenith Precision')).toBeVisible();
+  await expect(page.getByRole('banner').getByText('Zenith Precision')).toBeVisible();
   await expect(page.getByText('No shipments recorded for this organization yet')).toBeVisible();
 
   // 3. Submit Freight Enquiry via Quotations page
@@ -99,7 +99,7 @@ test('Phase 8 Customer Portal: complete responsive E2E workflow across desktop, 
 
   // 8. Sign out & open public tracking link unauthenticated
   await page.getByRole('button', { name: 'வெளியேறு' }).click();
-  await expect(page.getByRole('button', { name: /Sign in|உள்நுழைக/ })).toBeVisible();
+  await expect(page.locator('form').getByRole('button', { name: /Sign in|உள்நுழைக/ })).toBeVisible();
 
   await page.goto(shareHref!);
   await expect(page.getByText('Web D3 Shared Shipment Tracking')).toBeVisible();
@@ -109,7 +109,7 @@ test('Phase 8 Customer Portal: complete responsive E2E workflow across desktop, 
   await page.goto('/');
   await page.getByLabel('Work Email').fill(custViewerEmail);
   await page.getByLabel('Password').fill(pass);
-  await page.getByRole('button', { name: /Sign in|உள்நுழைக/ }).click();
+  await page.locator('form').getByRole('button', { name: /Sign in|உள்நுழைக/ }).click();
   await expect(page.getByText('Transportation Overview')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Finance' })).toHaveCount(0);
 });
