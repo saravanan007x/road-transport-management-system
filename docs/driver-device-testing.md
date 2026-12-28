@@ -1,8 +1,8 @@
 # Physical Android Device Verification & Release Build Guide
 
 ## Current Verification Status
-- **Local Debug APK**: Verified compiled at `apps/driver/android/app/build/outputs/apk/debug/app-debug.apk` (`153.9 MB`, JDK 17 + Gradle 8.10.2 + Android SDK 36).
-- **Physical Handset Testing**: **BLOCKED** — `adb devices -l` returned `0` attached devices during Phase 9 verification. No physical-device camera, background GPS endurance, or OEM battery test is claimed as passed.
+- **Release APK for handset testing**: built 28 December 2026 at `apps/driver/android/app/build/outputs/apk/release/app-release.apk` (93.75 MB, debug-key signed; checksum in [phase-9-2.md](phase-9-2.md#android-build)). It needs no development server. Do not use the older debug APK.
+- **Physical handset testing**: **BLOCKED**. No device was attached on 28 December. In Phase 9.1 a Xiaomi phone refused the install (`INSTALL_FAILED_USER_RESTRICTED`). On the phone, turn on Developer options → *USB debugging* and *Install via USB*, then approve the prompt. No on-device result is claimed.
 
 ## 1. Connecting a Physical Android Device (No `10.0.2.2` Emulator Address!)
 1. Enable **Developer Options → USB Debugging** on the Android handset and connect via USB.
@@ -16,8 +16,8 @@
    ```
 4. Build and install the physical-device profile APK:
    ```powershell
-   .\scripts\build-driver-apk.ps1 -Profile physical_device -GradleTask assembleDebug
-   & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r apps\driver\android\app\build\outputs\apk\debug\app-debug.apk
+   .\scripts\build-driver-apk.ps1 -Profile physical_device -GradleTask assembleRelease
+   & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r apps\driver\android\app\build\outputs\apk\release\app-release.apk
    ```
 
 ## 2. APK Size Analysis & Release Optimization
@@ -32,6 +32,8 @@
 - [ ] Acknowledge assigned trip `TRP/MDU/2026-27/0002`, verify trip stops & cargo summary without freight price leakage.
 - [ ] Grant camera permission, capture fuel receipt & POD photo, capture consignee digital signature, verify upload & ClamAV scan status.
 - [ ] Grant foreground & background location permissions; verify visible persistent tracking indicator during active trip; verify tracking stops cleanly on trip completion/logout.
+- [ ] Withdraw location permission during a trip: the app must show that sharing stopped and how to restore it. Repeat with only *While using the app* allowed.
+- [ ] Complete the trip from the office: tracking must stop on the phone, and no later position may appear in the Control Tower.
 - [ ] Enable Airplane Mode → record fuel expense + delivery confirmation + GPS points → disable Airplane Mode → verify SQLite WAL offline queue syncs with zero duplicates.
 - [ ] Test OEM battery optimization guidance (Xiaomi MIUI / Samsung One UI / Vivo / Oppo background restrictions) over a 30+ minute stationary + authorized travel run.
 - [ ] Revoke driver session from Admin Dashboard → verify handset returns to login and clears local cached trip data on logout.

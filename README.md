@@ -19,15 +19,15 @@ Multi-tenant Transportation and Fleet Management ERP + Android Driver Mobile App
 
 ## Verification Commands
 
-- `npm run check` — ESLint, API/Web/Customer/Driver TypeScript builds, Vite production builds, and **70 unit tests** (60 API + 4 Web + 2 Customer + 4 Driver).
-- `npm run test:integration -w @webd3/api` — **28 real PostgreSQL integration tests across 10 suites** (Phases 1–9) against isolated `TEST_DATABASE_URL`, including cross-app lifecycle and multi-customer PTL privacy & ledger reconciliation tests.
+- `npm run check` — ESLint, API/Web/Customer/Driver TypeScript builds, Vite production builds, and **105 unit tests** (60 API + 5 Web + 2 Customer + 38 Driver).
+- `npm run test:integration -w @webd3/api` — **59 real PostgreSQL integration tests across 13 suites** (Phases 1–9.2) against isolated `TEST_DATABASE_URL`, including cross-app lifecycle and multi-customer PTL privacy & ledger reconciliation tests.
 - `npm run test:e2e -w @webd3/web` and `npm run test:e2e -w @webd3/customer` — **20 active Playwright browser E2E & acceptance tests** across `desktop`, `tablet`, and `mobile` viewports.
 - `.\scripts\build-driver-apk.ps1` — Reproducible local Android APK build pinning JDK 17 and Android SDK 36.
 
 ## Documentation
 
 - [Complete User Guide (Web ERP)](docs/user-guide.md) · [Driver Training & Admin Guide (Mobile)](docs/driver-app-guide.md) · [Customer Portal User Guide](docs/customer-portal-guide.md)
-- [Phase 1](docs/phase-1.md) · [Phase 2](docs/phase-2.md) · [Phase 3](docs/phase-3.md) · [Phase 4](docs/phase-4.md) · [Phase 5](docs/phase-5.md) · [Phase 6](docs/phase-6.md) · [Phase 7](docs/phase-7.md) · [Phase 8](docs/phase-8.md) · [Phase 9](docs/phase-9.md)
+- [Phase 1](docs/phase-1.md) · [Phase 2](docs/phase-2.md) · [Phase 3](docs/phase-3.md) · [Phase 4](docs/phase-4.md) · [Phase 5](docs/phase-5.md) · [Phase 6](docs/phase-6.md) · [Phase 7](docs/phase-7.md) · [Phase 8](docs/phase-8.md) · [Phase 9](docs/phase-9.md) · [Phase 9.2](docs/phase-9-2.md)
 - [Final System Audit](docs/final-system-audit.md) · [Release Readiness](docs/release-readiness.md) · [Client Demo Guide](docs/client-demo-guide.md) · [Client Requirements & CA Review](docs/client-requirements-validation.md) · [Client UAT Checklist](docs/client-acceptance-checklist.md) · [Company Onboarding](docs/company-onboarding.md) · [Android Device Testing](docs/driver-device-testing.md) · [Production Checklist](docs/production-checklist.md) · [Production Runbook](docs/production-runbook.md)
 - [Customer Portal Architecture](docs/customer-portal-architecture.md) · [Customer API Reference](docs/customer-api.md) · [Customer Portal Deployment](docs/customer-portal-deployment.md)
 - [Driver App Architecture](docs/driver-app-architecture.md) · [Mobile API Reference](docs/mobile-api.md) · [Offline Sync & GPS Policy](docs/mobile-offline-sync.md) · [Android Build Guide](docs/android-build.md)

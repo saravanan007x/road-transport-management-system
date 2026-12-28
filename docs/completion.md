@@ -130,3 +130,10 @@ Before deploying to a live customer production environment, the deployment team 
 - **Live Staging Proofs**: 8/8 clean migrations (`8|8|0`), live air-gapped ClamAV EICAR quarantine (`HTTP 400`) & clean PDF scan (`CLEAN`), live MinIO SSE-S3 private bucket (`HTTP 403` on unauthenticated GET), full Customer → Admin → Driver → Admin → Customer lifecycle (`INV/MDU/2026-27/0010`, balanced Trial Balance `DR 49,280.00 === CR 49,280.00`), encrypted staging DB backup & disposable restore exact match (`8|1|3|2|3`), restart recovery (`api` + `worker` healthy in 8s), and live HTTPS screenshots (`docs/screenshots/staging-https-*.png`).
 - **Physical Android Handset**: Xiaomi `2201116PI` (Android 13) connected & `adb reverse tcp:3001 tcp:3001` verified; `adb install -r` blocked by MIUI user restriction (`INSTALL_FAILED_USER_RESTRICTED: Install canceled by user`) pending on-phone *Install via USB* approval.
 - **Release Decision**: **VERIFIED LOCAL STAGING RELEASE CANDIDATE** — production cutover remains held pending physical Android handset testing, Chartered Accountant statutory tax sign-off, client UAT sign-off, cloud production infrastructure provisioning, and written cutover authorization.
+
+
+### Phase 9.2 — Critical Defects, Driver Recovery and Release Checks (28 December 2026)
+- **Fixed**: 14 defects, including duplicate payments under concurrency, login lockout lost on restart, GPS data loss, false tracking status, an unbuildable driver app, release builds with the wrong API address, and a customer seeing another customer's stop. Full list: `docs/phase-9-2.md`.
+- **Verified**: 105 unit, 59 PostgreSQL integration and 20 browser tests; staging rebuilt with 10 migrations and existing data preserved; payment concurrency and lockout checked in containers; release-mode test APK built.
+- **Not verified**: physical handset (none attached) and CI on GitHub (nothing pushed).
+- **Release Decision**: **NOT READY FOR PRODUCTION**. Handset testing, private release signing, client acceptance, Chartered Accountant approval and production infrastructure are outstanding.

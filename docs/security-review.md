@@ -28,7 +28,7 @@ All 4 remaining advisories are **strictly non-runtime dev/CLI dependencies insid
 | Domain | Implemented Control | Location | Verification |
 |---|---|---|---|
 | **Password Hashing & Constant-Time Login** | `bcryptjs` hash verification; dummy bcrypt comparison runs for unknown emails to prevent timing-based account enumeration; uniform generic `401` login error | `apps/api/src/auth.ts` | Unit + Integration (`phase6.security.integration.test.ts`) |
-| **Brute-Force Protection** | Per-(email, IP) sliding-window failed-login lockout returning `429 Too Many Requests` + `Retry-After` header; audit & metric tracking (`authLockouts`) | `apps/api/src/auth.ts` | Unit + Integration (`phase6.security.integration.test.ts`) |
+| **Brute-Force Protection** | PostgreSQL-backed limits shared by all instances and kept over restarts: per account and address, and per address; attempts are counted atomically before the password check; `429` + `Retry-After`; keys are HMACs ([details](phase-9-2.md#sign-in-lockout)) | `apps/api/src/login-throttle.ts` | Integration (`phase9-2.lockout.integration.test.ts`) and staging containers |
 | **Session Lifecycle & Rotation** | Opaque 32-byte random tokens stored as SHA-256 hashes in PostgreSQL `Session`; `HttpOnly`, `SameSite=Lax`, `Secure` (enforced in production via `COOKIE_SECURE`); `POST /api/auth/refresh` atomically rotates token and invalidates prior cookie | `apps/api/src/auth.ts` | Integration (`phase6.security.integration.test.ts`) |
 | **Immediate Privilege-Change Revocation** | Changing a user's `roleId`, `branchIds`, setting `active: false`, or modifying custom role permissions immediately deletes active DB sessions for affected users | `apps/api/src/resources.ts` | Integration (`phase6.security.integration.test.ts`) |
 | **Role Escalation Prevention** | Non-Owner users with `roles.write` cannot grant permissions they do not themselves hold; `platformAdmin` cannot be assigned through tenant APIs | `apps/api/src/resources.ts` | Integration (`phase6.security.integration.test.ts`) |
@@ -103,3 +103,19 @@ Every controller and service across Modules 1–25 was audited for horizontal te
    - Rotate every 90 days using dual-credential rollover (create new DB role/S3 IAM key → update secret manager → rolling restart API + Worker → revoke previous credential).
 3. **Webhook Secrets**:
    - Rotate per tenant from the **Integrations** workspace (re-saving generates a fresh one-time SHA-256 hashed secret and invalidates the old secret immediately).
+
+---
+
+## 6. Phase 9.2 Update (28 December 2026)
+
+- **Fixed**: in-memory lockout, customer lockout that anyone could trigger, account disclosure by the reset form, payments naming another company's customer, transporter or driver.
+- **Advisories**: 35 packages (1 critical, 13 high, 21 moderate); Phase 9.1 had 33. The two new ones are `query-string` and its `decode-uri-component`, which `expo-router` needs but does not declare. `expo-router` calls only `stringify`; the vulnerable decoding is not reached.
+
+| Chain | Packages | Exposure |
+|---|---|---|
+| Expo CLI / Metro | `tar`, `@xmldom/xmldom`, `postcss`, `glob`, `minimatch`, `uuid`, `image-size` | Build machines only. Build from trusted sources |
+| Prisma CLI | `deepmerge-ts`, `effect` | Migrations only; ships in the API image but is not loaded by the API |
+| `react-native-svg` | `css-what`, `domutils` | In the driver app; reached only by parsing SVG/CSS text. The app must not render SVG from users or servers |
+| `expo-router` | `semver`, `decode-uri-component` | Not reached with untrusted input in the current code |
+
+`npm audit fix` cannot resolve any of these without `--force`, which would jump to Expo 58 and `react-native-svg` 10. None was forced. **Plan**: a separate Expo SDK upgrade (one SDK at a time, React 19, new handset test), and a Prisma upgrade once a release drops the affected packages. An audit result is not proof of security; no external penetration test has been done.

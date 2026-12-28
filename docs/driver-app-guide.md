@@ -14,7 +14,7 @@
 1. **Home / Trips**: Review your assigned vehicle and upcoming or active trip. If no trip is assigned, the dashboard clearly shows *No Trips Assigned Yet*.
 2. **Accept / Acknowledge**: Open the trip and tap **Accept Assignment** (or **Reject with Reason** if you cannot take the trip — your dispatcher is notified immediately).
 3. **Pickup & Loading**: Tap **Arrived at Pickup**, then open **Loading Confirmation** to enter observed packages, damaged/shortage counts, and seal number. Wait for your transport office to complete final loading verification and dispatch release.
-4. **Journey & GPS Sharing**: Once dispatched, tap **Start Journey** and **Start Trip GPS Sharing** (a persistent notification confirms GPS is active; you can stop it anytime, and it stops automatically when the trip ends or you sign out). Use **Open in Maps** to navigate to the destination address.
+4. **Journey & GPS Sharing**: Once dispatched, tap **Start Journey** and **Start Trip GPS Sharing** (the trip screen shows whether your location is really being shared, and what to do if it is not; you can stop it anytime, and it stops when the trip ends or you sign out). Use **Open in Maps** to navigate to the destination address.
 5. **Delivery & Proof of Delivery (POD)**:
    - At the destination, tap **Arrived at Delivery** → **Confirm Delivery**.
    - Select the consignment, choose outcome (`COMPLETE`, `PARTIAL`, `FAILED`, `DAMAGED`, `REFUSED`, or `PENDING_POD`), enter recipient name and actual delivered quantities, capture the recipient's signature on the screen, and submit.
