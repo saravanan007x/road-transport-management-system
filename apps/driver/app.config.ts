@@ -48,6 +48,7 @@ const config: ExpoConfig = {
   },
   plugins: [
     './plugins/withGrantedPermissionAnswer',
+    './plugins/withTrackingServiceRecovery',
     'expo-router',
     'expo-secure-store',
     'expo-sqlite',

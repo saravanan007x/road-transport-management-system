@@ -1,5 +1,6 @@
 // Prepares and follows the consolidated (PTL) trip used for handset testing, on the local staging stack only.
 //   create   two customers, enquiry to booking, trip with driver and vehicle, LRs issued (driver can now acknowledge)
+//   next     the same with the driver of the last trip, who then needs no new sign-in
 //   dispatch office loading, checklist and dispatch (driver can now start the journey)
 //   access   checks what the handset driver must not be able to reach
 //   status   what the office and each customer see now
@@ -37,17 +38,20 @@ const portalLogin = async (email, password) => (await http(`${PORTAL}/api/custom
 const state = fs.existsSync(STATE) ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : {};
 const save = () => fs.writeFileSync(STATE, JSON.stringify(state, null, 2));
 
-async function create() {
+async function create(sameDriver = false) {
   const suffix = Date.now().toString(36).slice(-5);
   const branch = items(await admin('GET', '/branches')).find(b => b.code === 'MDU');
   const vehicle = items(await admin('GET', '/vehicles')).find(v => v.status === 'AVAILABLE');
   assert.ok(vehicle, 'No available demo vehicle');
   const secret = () => `Demo-${crypto.randomBytes(4).toString('hex')}-2026`;
-  const driverPhone = `90${crypto.randomInt(10_000_000, 99_999_999)}`;
-  const driver = await admin('POST', '/drivers', { branchId: branch.id, code: `HND-${suffix}`, name: 'Handset Test Driver', phone: driverPhone, employmentType: 'EMPLOYEE', licenceNumber: `TN59HND${suffix}`, licenceExpiry: iso(365 * DAY) });
-  const driverPassword = secret();
-  const driverEmail = `handset-${suffix}@vaigai-demo.test`;
-  await admin('POST', `/admin/driver-app/drivers/${driver.id}/activate`, { email: driverEmail, phone: driverPhone, initialPassword: driverPassword });
+  if (!sameDriver) {
+    const driverPhone = `90${crypto.randomInt(10_000_000, 99_999_999)}`;
+    const driver = await admin('POST', '/drivers', { branchId: branch.id, code: `HND-${suffix}`, name: 'Handset Test Driver', phone: driverPhone, employmentType: 'EMPLOYEE', licenceNumber: `TN59HND${suffix}`, licenceExpiry: iso(365 * DAY) });
+    const driverPassword = secret();
+    const driverEmail = `handset-${suffix}@vaigai-demo.test`;
+    await admin('POST', `/admin/driver-app/drivers/${driver.id}/activate`, { email: driverEmail, phone: driverPhone, initialPassword: driverPassword });
+    Object.assign(state, { driverId: driver.id, driverPhone, driverEmail, driverPassword });
+  }
 
   const customers = [];
   for (const [n, c] of [['A', { name: 'Demo Yarn Mills', goods: 'Yarn cones', packages: 20, weight: 2000, to: 'Peenya Gate 1' }], ['B', { name: 'Demo Pump Works', goods: 'Water pumps', packages: 12, weight: 1500, to: 'Hosur Road Unit 7' }]]) {
@@ -74,14 +78,14 @@ async function create() {
   }
   const trip = await admin('POST', '/trips', {
     branchId: branch.id, tripType: 'PTL', serviceMode: 'OWNED', originCity: 'Madurai', originAddress: 'Kappalur SIDCO Gate 2', destinationCity: 'Bengaluru', destinationAddress: 'Peenya Gate 1',
-    plannedDepartureAt: iso(0), plannedArrivalAt: iso(DAY), vehicleId: vehicle.id, driverId: driver.id, consignments: customers.map(c => ({ consignmentId: c.consignmentId }))
+    plannedDepartureAt: iso(0), plannedArrivalAt: iso(DAY), vehicleId: vehicle.id, driverId: state.driverId, consignments: customers.map(c => ({ consignmentId: c.consignmentId }))
   });
   for (const c of customers) {
     const lr = await admin('POST', '/lorry-receipts', { consignmentId: c.consignmentId });
     await admin('PATCH', `/lorry-receipts/${lr.id}/issue`, { vehicleNumber: vehicle.registrationNumber, driverName: 'Handset Test Driver' });
     c.legId = trip.consignments.find(l => l.consignmentId === c.consignmentId).id;
   }
-  Object.assign(state, { tripId: trip.id, tripNumber: trip.tripNumber, driverId: driver.id, driverPhone, driverEmail, driverPassword, customers });
+  Object.assign(state, { tripId: trip.id, tripNumber: trip.tripNumber, customers });
   save();
   console.log(`Created ${trip.tripNumber} for two customers. Driver sign-in details are in ${STATE}`);
 }
@@ -141,7 +145,7 @@ async function status() {
 }
 
 const commands = {
-  create, dispatch, access, status,
+  create: () => create(), next: () => create(true), dispatch, access, status,
   complete: async () => console.log((await admin('POST', `/trips/${state.tripId}/complete`, {})).status || 'completed'),
   deactivate: async () => console.log(await admin('PATCH', `/admin/driver-app/drivers/${state.driverId}/deactivate`, {})),
   activate: async () => { await admin('POST', `/admin/driver-app/drivers/${state.driverId}/activate`, { phone: state.driverPhone }); console.log('Driver account active'); }
