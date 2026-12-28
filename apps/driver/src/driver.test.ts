@@ -71,3 +71,14 @@ describe('Web D3 Driver Mobile App Core Unit Tests', () => {
     expect(t('ta', 'safetyBanner')).toContain('பாதுகாப்பு');
   });
 });
+
+describe('labels', () => {
+  it('names server codes in both languages and formats rupees', async () => {
+    const { label, rupees } = await import('./i18n/labels');
+    expect(label('en', 'VEHICLE_BREAKDOWN')).toBe('VEHICLE BREAKDOWN');
+    expect(label('en', 'emergencyContact')).toBe('Emergency Contact');
+    expect(label('ta', 'TOLL')).toBe('சுங்கம்');
+    expect(label('ta', 'NEW_CODE')).toBe('NEW CODE');
+    expect([rupees('150'), rupees('123456.5'), rupees(null)]).toEqual(['₹150.00', '₹1,23,456.50', '₹0.00']);
+  });
+});

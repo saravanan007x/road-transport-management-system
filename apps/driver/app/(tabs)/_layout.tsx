@@ -1,5 +1,6 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useDriverStore } from '../../src/store/useDriverStore';
 import { t } from '../../src/i18n';
@@ -7,6 +8,8 @@ import { COLORS } from '../../src/theme';
 
 export default function TabsLayout() {
   const language = useDriverStore(s => s.language);
+  // Recent Android versions draw the app behind the gesture bar, which would cover the labels
+  const { bottom } = useSafeAreaInsets();
   return (
     <Tabs
       screenOptions={{
@@ -15,7 +18,8 @@ export default function TabsLayout() {
         headerTitleStyle: { fontWeight: '700' },
         tabBarActiveTintColor: COLORS.navy,
         tabBarInactiveTintColor: COLORS.textLight,
-        tabBarStyle: { height: 62, paddingBottom: 8, paddingTop: 6 }
+        tabBarLabelStyle: { fontSize: 10 },
+        tabBarStyle: { height: 62 + bottom, paddingBottom: 8 + bottom, paddingTop: 6 }
       }}
     >
       <Tabs.Screen

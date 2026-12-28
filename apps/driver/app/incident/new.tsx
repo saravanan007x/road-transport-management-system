@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { useDriverStore } from '../../src/store/useDriverStore';
 import { t } from '../../src/i18n';
+import { label } from '../../src/i18n/labels';
 import { getSinglePointIfPermitted } from '../../src/services/locationService';
 import { Card, Field, Notices, PrimaryButton, SafetyBanner, SavedCopyNotice, StatusPill } from '../../src/components/Ui';
 import { PhotoField } from '../../src/components/PhotoField';
@@ -72,14 +73,14 @@ export default function IncidentReportScreen() {
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
           {CATS.map(c => (
             <Pressable key={c} onPress={() => setCategory(c)} style={[styles.chip, category === c && styles.chipActive]}>
-              <Text style={[styles.chipText, category === c && styles.chipTextActive]}>{c.replaceAll('_', ' ')}</Text>
+              <Text style={[styles.chipText, category === c && styles.chipTextActive]}>{label(language, c)}</Text>
             </Pressable>
           ))}
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
           {SEVS.map(s => (
             <Pressable key={s} onPress={() => setSeverity(s)} style={[styles.chip, severity === s && styles.chipActive]}>
-              <Text style={[styles.chipText, severity === s && styles.chipTextActive]}>{s}</Text>
+              <Text style={[styles.chipText, severity === s && styles.chipTextActive]}>{label(language, s)}</Text>
             </Pressable>
           ))}
         </View>
@@ -93,7 +94,7 @@ export default function IncidentReportScreen() {
       {(incQ.data?.items || []).map((inc: any) => (
         <Card key={inc.id}>
           <View style={styles.rowBetween}>
-            <Text style={styles.incTitle}>{inc.incidentNumber} · {inc.category.replaceAll('_', ' ')}</Text>
+            <Text style={styles.incTitle}>{inc.incidentNumber} · {label(language, inc.category)}</Text>
             <StatusPill status={inc.status} />
           </View>
           <Text style={styles.meta}>{inc.location} · {new Date(inc.incidentAt).toLocaleString('en-IN')}</Text>
@@ -109,7 +110,7 @@ const styles = StyleSheet.create({
   content: { padding: SPACING.md },
   title: { fontSize: 18, fontWeight: '800', color: COLORS.navy, marginBottom: 10 },
   subhead: { fontSize: 14, fontWeight: '800', color: COLORS.navy, marginBottom: 8 },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  rowBetween: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'center' },
   incTitle: { fontSize: 14, fontWeight: '700', color: COLORS.navy },
   meta: { fontSize: 12, color: COLORS.textMuted, marginTop: 3 },
   desc: { fontSize: 13, color: COLORS.text, marginTop: 4 },

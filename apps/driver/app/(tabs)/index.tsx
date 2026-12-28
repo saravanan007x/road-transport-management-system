@@ -50,7 +50,7 @@ export default function DriverHomeScreen() {
           <Text style={styles.tripNo}>{activeTrip.tripNumber}</Text>
           <Text style={styles.route}>{activeTrip.originCity} → {activeTrip.destinationCity}</Text>
           <Text style={styles.meta}>
-            {activeTrip.vehicle?.registrationNumber || '—'} · {activeTrip.consignmentsCount} consignment(s) · {activeTrip.stopsCount} stop(s)
+            {activeTrip.vehicle?.registrationNumber || '—'} · {activeTrip.consignmentsCount} {t(language, 'consignmentCount')} · {activeTrip.stopsCount} {t(language, 'stopCount')}
           </Text>
           <View style={{ marginTop: 10 }}>
             <PrimaryButton label={t(language, 'tripDetails')} onPress={() => router.push(`/trip/${activeTrip.id}`)} />
@@ -106,7 +106,7 @@ const styles = StyleSheet.create({
   greetLabel: { color: '#93C5FD', fontSize: 12, fontWeight: '700', textTransform: 'uppercase' },
   driverName: { color: '#FFFFFF', fontSize: 22, fontWeight: '800', marginTop: 2 },
   vehicleInfo: { color: '#CBD5E1', fontSize: 13, marginTop: 6 },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
+  rowBetween: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
   sectionTitle: { fontSize: 15, fontWeight: '800', color: COLORS.navy },
   tripNo: { fontSize: 18, fontWeight: '800', color: COLORS.text, marginTop: 4 },
   route: { fontSize: 15, fontWeight: '600', color: COLORS.navyLight, marginTop: 2 },

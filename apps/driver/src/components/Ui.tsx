@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { label } from '../i18n/labels';
+import { useDriverStore } from '../store/useDriverStore';
 import { COLORS, RADIUS, SPACING, TOUCH_MIN_HEIGHT } from '../theme';
 
 export function SafetyBanner({ text }: { text: string }) {
@@ -15,15 +17,16 @@ export function Card({ children, style }: { children: React.ReactNode; style?: a
 }
 
 export function StatusPill({ status }: { status: string }) {
+  const language = useDriverStore(state => state.language);
   const s = (status || '').toUpperCase();
-  const isGood = ['COMPLETED', 'DELIVERED', 'APPROVED', 'VERIFIED', 'DISBURSED', 'SETTLED', 'ACCEPTED', 'APPLIED', 'SYNCED', 'CLEAN'].includes(s);
+  const isGood = ['COMPLETED', 'DELIVERED', 'APPROVED', 'VERIFIED', 'DISBURSED', 'SETTLED', 'ACCEPTED', 'SENT', 'SYNCED', 'CLEAN'].includes(s);
   const isWarn = ['PENDING', 'PENDING_UPLOAD', 'PENDING_VERIFICATION', 'SUBMITTED', 'REQUESTED', 'PARTIAL', 'LOADING', 'ON_HOLD', 'WAITING_TO_SYNC'].includes(s);
-  const isBad = ['REJECTED', 'CANCELLED', 'FAILED', 'REFUSED', 'INFECTED', 'QUARANTINED', 'CRITICAL', 'CONFLICT'].includes(s);
+  const isBad = ['REJECTED', 'CANCELLED', 'FAILED', 'REFUSED', 'INFECTED', 'QUARANTINED', 'CRITICAL', 'REFUSED_BY_OFFICE'].includes(s);
   const bg = isGood ? COLORS.successBg : isBad ? COLORS.dangerBg : isWarn ? COLORS.warningBg : COLORS.infoBg;
   const fg = isGood ? COLORS.success : isBad ? COLORS.danger : isWarn ? COLORS.warning : COLORS.navy;
   return (
     <View style={[styles.pill, { backgroundColor: bg }]}>
-      <Text style={[styles.pillText, { color: fg }]}>{s.replaceAll('_', ' ')}</Text>
+      <Text style={[styles.pillText, { color: fg }]}>{label(language, s)}</Text>
     </View>
   );
 }

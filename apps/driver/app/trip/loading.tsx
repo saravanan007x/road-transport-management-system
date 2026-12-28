@@ -50,7 +50,7 @@ export default function LoadingConfirmationScreen() {
         <Field label={t(language, 'sealNumberLabel')} value={sealNumber} onChangeText={setSealNumber} />
         {legs.map((l: any) => (
           <View key={l.id} style={styles.itemBox}>
-            <Text style={styles.itemTitle}>{l.consignment?.consignmentNumber} (Planned: {l.plannedPackages} pkgs)</Text>
+            <Text style={styles.itemTitle}>{l.consignment?.consignmentNumber} ({t(language, 'planned')}: {l.plannedPackages} {t(language, 'pkgs')})</Text>
             <Field
               label={t(language, 'observedPackages')}
               keyboardType="numeric"

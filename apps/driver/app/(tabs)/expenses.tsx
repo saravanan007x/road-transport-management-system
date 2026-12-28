@@ -3,6 +3,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'r
 import { useRouter } from 'expo-router';
 import { useDriverStore } from '../../src/store/useDriverStore';
 import { t } from '../../src/i18n';
+import { label, rupees } from '../../src/i18n/labels';
 import { driverApi } from '../../src/services/apiClient';
 import { useDriverQuery } from '../../src/services/useDriverQuery';
 import { useSubmission } from '../../src/services/useSubmission';
@@ -54,16 +55,16 @@ export default function DriverExpensesAndFinanceScreen() {
               <View style={{ flex: 1 }}><PrimaryButton label={t(language, 'addFuel')} variant="secondary" onPress={() => router.push('/expense/new?fuel=1')} /></View>
             </View>
             {!expQ.data ? null : expQ.data.items.length === 0 ? (
-              <Card><Text style={styles.muted}>No trip expenses submitted yet.</Text></Card>
+              <Card><Text style={styles.muted}>{t(language, 'noExpenses')}</Text></Card>
             ) : (
               expQ.data.items.map((e: any) => (
                 <Card key={e.id}>
                   <View style={styles.rowBetween}>
-                    <Text style={styles.title}>{e.category.replaceAll('_', ' ')}</Text>
+                    <Text style={styles.title}>{label(language, e.category)}</Text>
                     <StatusPill status={e.status} />
                   </View>
-                  <Text style={styles.amount}>INR {e.totalAmount}</Text>
-                  <Text style={styles.muted}>{e.trip?.tripNumber || ''} · Paid by {e.paidBy} · {new Date(e.expenseDate).toLocaleDateString('en-IN')}</Text>
+                  <Text style={styles.amount}>{rupees(e.totalAmount)}</Text>
+                  <Text style={styles.muted}>{e.trip?.tripNumber || ''} · {new Date(e.expenseDate).toLocaleDateString('en-IN')}</Text>
                   {e.fuelStation ? <Text style={styles.muted}>Station: {e.fuelStation} · Odo: {e.odometerReading ?? '—'} km</Text> : null}
                   {e.rejectionReason ? <Text style={{ color: COLORS.danger, fontSize: 12, marginTop: 4 }}>Rejected: {e.rejectionReason}</Text> : null}
                 </Card>
@@ -74,31 +75,31 @@ export default function DriverExpensesAndFinanceScreen() {
           <>
             <PrimaryButton label={t(language, 'requestAdvanceTitle')} onPress={() => router.push('/expense/advance')} />
             <Card>
-              <View style={styles.finRow}><Text style={styles.muted}>{t(language, 'advancesDisbursed')}</Text><Text style={styles.finVal}>INR {finQ.data?.summary?.totalAdvancesDisbursed ?? '0.00'}</Text></View>
-              <View style={styles.finRow}><Text style={styles.muted}>{t(language, 'approvedDriverExpenses')}</Text><Text style={styles.finVal}>INR {finQ.data?.summary?.totalApprovedDriverExpenses ?? '0.00'}</Text></View>
-              <View style={styles.finRow}><Text style={styles.muted}>{t(language, 'recoverableBalance')}</Text><Text style={styles.finVal}>INR {finQ.data?.summary?.openRecoverableFromDriver ?? '0.00'}</Text></View>
-              <View style={styles.finRow}><Text style={styles.muted}>{t(language, 'reimbursableBalance')}</Text><Text style={styles.finVal}>INR {finQ.data?.summary?.openReimbursableToDriver ?? '0.00'}</Text></View>
+              <View style={styles.finRow}><Text style={styles.muted}>{t(language, 'advancesDisbursed')}</Text><Text style={styles.finVal}>{rupees(finQ.data?.summary?.totalAdvancesDisbursed)}</Text></View>
+              <View style={styles.finRow}><Text style={styles.muted}>{t(language, 'approvedDriverExpenses')}</Text><Text style={styles.finVal}>{rupees(finQ.data?.summary?.totalApprovedDriverExpenses)}</Text></View>
+              <View style={styles.finRow}><Text style={styles.muted}>{t(language, 'recoverableBalance')}</Text><Text style={styles.finVal}>{rupees(finQ.data?.summary?.openRecoverableFromDriver)}</Text></View>
+              <View style={styles.finRow}><Text style={styles.muted}>{t(language, 'reimbursableBalance')}</Text><Text style={styles.finVal}>{rupees(finQ.data?.summary?.openReimbursableToDriver)}</Text></View>
             </Card>
 
-            <Text style={styles.subhead}>Trip Advances</Text>
+            <Text style={styles.subhead}>{t(language, 'tripAdvances')}</Text>
             {(finQ.data?.advances || []).map((a: any) => (
               <Card key={a.id}>
                 <View style={styles.rowBetween}>
                   <Text style={styles.title}>{a.advanceNumber}</Text>
                   <StatusPill status={a.status} />
                 </View>
-                <Text style={styles.muted}>Trip {a.trip?.tripNumber} · Requested: INR {a.requestedAmount} · Disbursed: INR {a.disbursedAmount}</Text>
+                <Text style={styles.muted}>Trip {a.trip?.tripNumber} · Requested: {rupees(a.requestedAmount)} · Disbursed: {rupees(a.disbursedAmount)}</Text>
               </Card>
             ))}
 
-            <Text style={styles.subhead}>Settlement Statements</Text>
+            <Text style={styles.subhead}>{t(language, 'settlements')}</Text>
             {(finQ.data?.settlements || []).map((s: any) => (
               <Card key={s.id}>
                 <View style={styles.rowBetween}>
                   <Text style={styles.title}>{s.settlementNumber}</Text>
                   <StatusPill status={s.status} />
                 </View>
-                <Text style={styles.muted}>Trip {s.trip?.tripNumber} · Net Balance: INR {s.netBalance} · Settled: INR {s.settledAmount}</Text>
+                <Text style={styles.muted}>Trip {s.trip?.tripNumber} · Net Balance: {rupees(s.netBalance)} · Settled: {rupees(s.settledAmount)}</Text>
                 <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
                   <View style={{ flex: 1 }}><PrimaryButton label={t(language, 'acknowledgeSettlement')} variant="secondary" onPress={() => respondSettlement(s.id, 'ACKNOWLEDGE')} disabled={busy} /></View>
                   <View style={{ flex: 1 }}><PrimaryButton label={t(language, 'raiseClarification')} variant="secondary" onPress={() => respondSettlement(s.id, 'CLARIFICATION_REQUESTED')} disabled={busy} /></View>
@@ -120,7 +121,7 @@ const styles = StyleSheet.create({
   tabTxt: { fontSize: 13, fontWeight: '700', color: COLORS.textMuted },
   tabTxtActive: { color: COLORS.navy },
   content: { padding: SPACING.md },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  rowBetween: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'center' },
   title: { fontSize: 15, fontWeight: '800', color: COLORS.navy },
   amount: { fontSize: 17, fontWeight: '800', color: COLORS.text, marginTop: 4 },
   muted: { fontSize: 12, color: COLORS.textMuted, marginTop: 3 },

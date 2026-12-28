@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useDriverStore } from '../../src/store/useDriverStore';
 import { t } from '../../src/i18n';
+import { label } from '../../src/i18n/labels';
 import { Card, Field, Notices, PrimaryButton, SavedCopyNotice } from '../../src/components/Ui';
 import { useDriverQuery } from '../../src/services/useDriverQuery';
 import { useSubmission } from '../../src/services/useSubmission';
@@ -53,7 +54,7 @@ export default function RequestAdvanceScreen() {
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
           {METHODS.map(m => (
             <Pressable key={m} onPress={() => setMethod(m)} style={[styles.chip, method === m && styles.chipActive]}>
-              <Text style={[styles.chipText, method === m && styles.chipTextActive]}>{m.replaceAll('_', ' ')}</Text>
+              <Text style={[styles.chipText, method === m && styles.chipTextActive]}>{label(language, m)}</Text>
             </Pressable>
           ))}
         </View>

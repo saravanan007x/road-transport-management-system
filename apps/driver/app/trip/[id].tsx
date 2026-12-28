@@ -85,16 +85,16 @@ export default function TripDetailScreen() {
               <StatusPill status={trip.status} />
             </View>
             <Text style={styles.route}>{trip.originCity} → {trip.destinationCity}</Text>
-            <Text style={styles.meta}>Pickup: {trip.originAddress}</Text>
-            <Text style={styles.meta}>Delivery: {trip.destinationAddress}</Text>
-            <Text style={styles.meta}>Vehicle: {trip.vehicle?.registrationNumber || 'TBD'} ({trip.vehicle?.vehicleType || ''})</Text>
-            {trip.operationalInstructions ? <Text style={styles.instr}>Instructions: {trip.operationalInstructions}</Text> : null}
+            <Text style={styles.meta}>{t(language, 'pickup')}: {trip.originAddress}</Text>
+            <Text style={styles.meta}>{t(language, 'delivery')}: {trip.destinationAddress}</Text>
+            <Text style={styles.meta}>{t(language, 'vehicle')}: {trip.vehicle?.registrationNumber || 'TBD'} ({trip.vehicle?.vehicleType || ''})</Text>
+            {trip.operationalInstructions ? <Text style={styles.instr}>{t(language, 'instructions')}: {trip.operationalInstructions}</Text> : null}
             <PrimaryButton label={t(language, 'navigateMaps')} variant="secondary" onPress={openMaps} />
           </Card>
 
           {['PLANNED', 'VEHICLE_ALLOCATED'].includes(trip.status) ? (
             <Card>
-              <Text style={styles.secTitle}>Assignment Response</Text>
+              <Text style={styles.secTitle}>{t(language, 'assignmentResponse')}</Text>
               {accepted ? <Text style={styles.accepted}>{t(language, 'assignmentAccepted')}</Text> : <>
               <PrimaryButton label={t(language, 'acceptTrip')} onPress={() => sendAck('ACCEPTED')} disabled={busy} />
               <PrimaryButton label={t(language, 'acknowledgeTrip')} variant="secondary" onPress={() => sendAck('ACKNOWLEDGED')} disabled={busy} />
@@ -104,7 +104,7 @@ export default function TripDetailScreen() {
               ) : (
                 <>
                   <Field label={t(language, 'rejectTrip')} placeholder={t(language, 'rejectReasonPlaceholder')} value={rejectReason} onChangeText={setRejectReason} />
-                  <PrimaryButton label="Confirm Rejection" variant="danger" onPress={() => sendAck('REJECTED')} disabled={busy} />
+                  <PrimaryButton label={t(language, 'confirmRejection')} variant="danger" onPress={() => sendAck('REJECTED')} disabled={busy} />
                 </>
               )}
             </Card>
@@ -125,7 +125,7 @@ export default function TripDetailScreen() {
           ) : null}
 
           <Card>
-            <Text style={styles.secTitle}>Guided Trip Execution</Text>
+            <Text style={styles.secTitle}>{t(language, 'tripSteps')}</Text>
             <Text style={styles.meta}>{t(language, 'dispatchGateNotice')}</Text>
             <PrimaryButton label={t(language, 'arrivedPickup')} variant="secondary" onPress={() => sendEvent('ARRIVED_AT_PICKUP', trip.originAddress || trip.originCity)} disabled={busy} />
             <PrimaryButton label={t(language, 'loadingConfirm')} variant="secondary" onPress={() => router.push(`/trip/loading?tripId=${trip.id}`)} />
@@ -143,7 +143,7 @@ export default function TripDetailScreen() {
               <View key={leg.id} style={styles.cnRow}>
                 <Text style={styles.cnTitle}>{leg.consignment?.consignmentNumber} · {leg.consignment?.goodsDescription}</Text>
                 <Text style={styles.meta}>
-                  {leg.plannedPackages} pkgs · {leg.consignment?.actualWeight} kg · Consignee: {leg.consignment?.consigneeName} ({leg.consignment?.consigneePhone || '—'})
+                  {leg.plannedPackages} {t(language, 'pkgs')} · {leg.consignment?.actualWeight} kg · {t(language, 'consignee')}: {leg.consignment?.consigneeName} ({leg.consignment?.consigneePhone || '—'})
                 </Text>
                 {leg.consignment?.lorryReceipts?.[0] ? (
                   <Text style={styles.meta}>LR: {leg.consignment.lorryReceipts[0].lrNumber} ({leg.consignment.lorryReceipts[0].status})</Text>
@@ -164,7 +164,7 @@ export default function TripDetailScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLORS.bg },
   content: { padding: SPACING.md },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  rowBetween: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'center' },
   tripNo: { fontSize: 18, fontWeight: '800', color: COLORS.navy },
   route: { fontSize: 15, fontWeight: '700', color: COLORS.text, marginTop: 4 },
   secTitle: { fontSize: 15, fontWeight: '800', color: COLORS.navy, marginBottom: 6 },

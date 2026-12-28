@@ -3,6 +3,7 @@ import { runOfflineSync, uploadGps } from '../offline/syncEngine';
 import { ApiError, driverApi, renewSessionIfExpiring } from './apiClient';
 import { saveCachedResponse } from '../offline/database';
 import { useDriverStore } from '../store/useDriverStore';
+import { queryClient } from './queryClient';
 import { getTrackingStatus } from './locationService';
 
 const AUTHORIZATION_CHECK_MS = 60_000;
@@ -53,6 +54,7 @@ export async function refreshTracking(): Promise<void> {
   const retryAll = pending > 0 && Date.now() - lastFullRetry >= RETRY_WHILE_OPEN_MS;
   if (retryAll) lastFullRetry = Date.now();
   const result = pending > 0 ? await runOfflineSync(retryAll).catch(() => null) : null;
+  if (result && result.applied + result.duplicates + result.photosUploaded > 0) void queryClient.invalidateQueries({ queryKey: ['driver'] });
   if (result) setSyncStatus(await countPendingQueueItems().catch(() => 0), result.syncedAt ?? undefined);
   else setSyncStatus(pending);
 }

@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useDriverStore } from '../../src/store/useDriverStore';
 import { t } from '../../src/i18n';
+import { label } from '../../src/i18n/labels';
 import { Card, Field, Notices, PrimaryButton, SafetyBanner, SavedCopyNotice } from '../../src/components/Ui';
 import { PhotoField } from '../../src/components/PhotoField';
 import { PickedPhoto } from '../../src/offline/uploads';
@@ -69,7 +70,7 @@ export default function NewExpenseScreen() {
       <SavedCopyNotice savedAt={tripsQ.savedAt} text={t(language, 'savedCopy')} />
 
       <Card>
-        <Text style={styles.label}>Trip</Text>
+        <Text style={styles.label}>{t(language, 'tripLabel')}</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
           {trips.slice(0, 6).map((tr: any) => (
             <Pressable key={tr.id} onPress={() => setTripId(tr.id)} style={[styles.chip, effectiveTripId === tr.id && styles.chipActive]}>
@@ -82,7 +83,7 @@ export default function NewExpenseScreen() {
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
           {CATEGORIES.map(c => (
             <Pressable key={c} onPress={() => setCategory(c)} style={[styles.chip, category === c && styles.chipActive]}>
-              <Text style={[styles.chipText, category === c && styles.chipTextActive]}>{c.replaceAll('_', ' ')}</Text>
+              <Text style={[styles.chipText, category === c && styles.chipTextActive]}>{label(language, c)}</Text>
             </Pressable>
           ))}
         </View>

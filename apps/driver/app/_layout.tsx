@@ -11,11 +11,12 @@ import { queryClient } from '../src/services/queryClient';
 import { loadWithSavedCopy } from '../src/services/useDriverQuery';
 import { prepareDeviceForDriver } from '../src/services/driverSession';
 import { refreshTracking, resumeDeviceWork } from '../src/services/resumeDeviceWork';
+import { t } from '../src/i18n';
 import { COLORS } from '../src/theme';
 
 export default function RootLayout() {
   const router = useRouter();
-  const { ready, authenticated, setReady, setAuthenticated, clearSession } = useDriverStore();
+  const { ready, authenticated, language, setReady, setAuthenticated, clearSession } = useDriverStore();
 
   useEffect(() => {
     registerSessionExpiredHandler(() => {
@@ -78,14 +79,14 @@ export default function RootLayout() {
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="(auth)" options={{ headerShown: false }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen name="trip/[id]" options={{ title: 'Trip Details' }} />
-          <Stack.Screen name="trip/loading" options={{ title: 'Loading Confirmation' }} />
-          <Stack.Screen name="trip/delivery" options={{ title: 'Delivery Confirmation' }} />
-          <Stack.Screen name="trip/pod" options={{ title: 'Proof of Delivery' }} />
-          <Stack.Screen name="expense/new" options={{ title: 'New Trip Expense' }} />
-          <Stack.Screen name="expense/advance" options={{ title: 'Request Advance' }} />
-          <Stack.Screen name="incident/new" options={{ title: 'Report Incident' }} />
-          <Stack.Screen name="sync" options={{ title: 'Sync Center' }} />
+          <Stack.Screen name="trip/[id]" options={{ title: t(language, 'tripDetails') }} />
+          <Stack.Screen name="trip/loading" options={{ title: t(language, 'loadingConfirm') }} />
+          <Stack.Screen name="trip/delivery" options={{ title: t(language, 'deliveryTitle') }} />
+          <Stack.Screen name="trip/pod" options={{ title: t(language, 'podTitle') }} />
+          <Stack.Screen name="expense/new" options={{ title: t(language, 'addExpense') }} />
+          <Stack.Screen name="expense/advance" options={{ title: t(language, 'requestAdvanceTitle') }} />
+          <Stack.Screen name="incident/new" options={{ title: t(language, 'newIncident') }} />
+          <Stack.Screen name="sync" options={{ title: t(language, 'syncStatus') }} />
         </Stack>
       </QueryClientProvider>
     </SafeAreaProvider>

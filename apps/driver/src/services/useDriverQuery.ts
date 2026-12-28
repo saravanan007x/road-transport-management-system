@@ -16,8 +16,13 @@ export async function loadWithSavedCopy<T>(path: string): Promise<{ data: T; sav
   }
 }
 
+const RECHECK_MS = 20_000;
+
 /** `savedAt` is set when the data is a saved copy, so the screen can say how old it is. */
 export function useDriverQuery<T = any>(path: string, enabled = true) {
-  const { data, error, isPending, isRefetching, refetch } = useQuery({ queryKey: ['driver', path], queryFn: () => loadWithSavedCopy<T>(path), enabled });
+  const { data, error, isPending, isRefetching, refetch } = useQuery({
+    queryKey: ['driver', path], queryFn: () => loadWithSavedCopy<T>(path), enabled,
+    refetchInterval: query => query.state.data?.savedAt ? RECHECK_MS : false // until the connection is back
+  });
   return { data: data?.data, savedAt: data?.savedAt ?? null, error, isPending, isRefetching, refetch };
 }

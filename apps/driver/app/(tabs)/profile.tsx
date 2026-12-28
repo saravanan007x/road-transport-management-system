@@ -6,6 +6,7 @@ import { countUndeliveredItems } from '../../src/offline/database';
 import { runOfflineSync } from '../../src/offline/syncEngine';
 import { stopAuthorizedTripTracking } from '../../src/services/locationService';
 import { t } from '../../src/i18n';
+import { label } from '../../src/i18n/labels';
 import { driverApi } from '../../src/services/apiClient';
 import { useDriverQuery } from '../../src/services/useDriverQuery';
 import { useSubmission } from '../../src/services/useSubmission';
@@ -79,8 +80,8 @@ export default function DriverProfileScreen() {
       <Card>
         <Text style={styles.name}>{d?.name || 'Driver'}</Text>
         <Text style={styles.meta}>{d?.code} · {q.data?.company?.name} · {d?.branch?.name || ''}</Text>
-        <Text style={styles.meta}>Phone: {d?.phone} · Vehicle: {d?.vehicle?.registrationNumber || 'None'}</Text>
-        <Text style={styles.meta}>{t(language, 'licenceDetails')}: {d?.licenceNumber} (Valid till {d?.licenceExpiry ? new Date(d.licenceExpiry).toLocaleDateString('en-IN') : '—'})</Text>
+        <Text style={styles.meta}>{label(language, 'phone')}: {d?.phone} · {t(language, 'vehicle')}: {d?.vehicle?.registrationNumber || '—'}</Text>
+        <Text style={styles.meta}>{t(language, 'licenceDetails')}: {d?.licenceNumber} ({t(language, 'validTill')} {d?.licenceExpiry ? new Date(d.licenceExpiry).toLocaleDateString('en-IN') : '—'})</Text>
       </Card>
 
       <Card>
@@ -102,7 +103,7 @@ export default function DriverProfileScreen() {
       <Card>
         <Text style={styles.secTitle}>{t(language, 'complianceDocs')}</Text>
         {(q.data?.complianceDocuments || []).length === 0 ? (
-          <Text style={styles.meta}>No compliance documents uploaded yet.</Text>
+          <Text style={styles.meta}>{t(language, 'noDocuments')}</Text>
         ) : (
           (q.data?.complianceDocuments || []).map((doc: any) => (
             <View key={doc.id} style={styles.docRow}>
@@ -115,14 +116,14 @@ export default function DriverProfileScreen() {
 
       <Card>
         <Text style={styles.secTitle}>{t(language, 'requestCorrection')}</Text>
-        <View style={{ flexDirection: 'row', gap: 6, marginBottom: 10 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
           {(['emergencyContact', 'phone', 'address'] as const).map(f => (
             <Pressable key={f} onPress={() => setCorrField(f)} style={[styles.chip, corrField === f && styles.chipActive]}>
-              <Text style={[styles.chipText, corrField === f && styles.chipTextActive]}>{f}</Text>
+              <Text style={[styles.chipText, corrField === f && styles.chipTextActive]}>{label(language, f)}</Text>
             </Pressable>
           ))}
         </View>
-        <Field label="Requested New Value" value={corrVal} onChangeText={setCorrVal} />
+        <Field label={t(language, 'requestedValue')} value={corrVal} onChangeText={setCorrVal} />
         <PrimaryButton label={t(language, 'requestCorrection')} variant="secondary" onPress={submitCorrection} disabled={busy} />
       </Card>
 

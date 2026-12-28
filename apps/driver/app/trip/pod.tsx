@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useDriverStore } from '../../src/store/useDriverStore';
 import { t } from '../../src/i18n';
+import { label } from '../../src/i18n/labels';
 import { listUnsentOperations } from '../../src/offline/database';
 import { runOfflineSync } from '../../src/offline/syncEngine';
 import { listUploads, PickedPhoto, queueUpload } from '../../src/offline/uploads';
@@ -36,8 +37,8 @@ export default function PodCaptureScreen() {
   useFocusEffect(useCallback(() => { void loadWaiting(); }, [loadWaiting]));
 
   const rows = [
-    ...waiting.map(w => ({ id: w.id, title: w.recipientName, detail: `${w.outcome.replaceAll('_', ' ')} · ${w.packages} pkgs`, status: 'WAITING_TO_SYNC', note: '' })),
-    ...deliveries.map(d => ({ id: d.id, title: `${d.deliveryNumber} · ${d.recipientName}`, detail: `${d.outcome.replaceAll('_', ' ')} · ${d.acceptedPackages} pkgs`, status: d.podStatus, note: d.podReviewNotes || '' }))
+    ...waiting.map(w => ({ id: w.id, title: w.recipientName, detail: `${label(language, w.outcome)} · ${w.packages} ${t(language, 'pkgs')}`, status: 'WAITING_TO_SYNC', note: '' })),
+    ...deliveries.map(d => ({ id: d.id, title: `${d.deliveryNumber} · ${d.recipientName}`, detail: `${label(language, d.outcome)} · ${d.acceptedPackages} ${t(language, 'pkgs')}`, status: d.podStatus, note: d.podReviewNotes || '' }))
   ];
   const selectedId = rows.some(r => r.id === selected) ? selected : rows[0]?.id || '';
 

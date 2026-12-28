@@ -70,10 +70,10 @@ export default function MyTripsScreen() {
                 </View>
                 <Text style={styles.route}>{trip.originCity} → {trip.destinationCity}</Text>
                 <Text style={styles.meta}>
-                  {trip.vehicle?.registrationNumber || 'Vehicle TBD'} · {trip.tripType} · {trip.consignmentsCount} CN · {trip.stopsCount} stop(s)
+                  {trip.vehicle?.registrationNumber || '—'} · {trip.tripType} · {trip.consignmentsCount} {t(language, 'consignmentCount')} · {trip.stopsCount} {t(language, 'stopCount')}
                 </Text>
                 <Text style={styles.meta}>
-                  Departure: {trip.plannedDepartureAt ? new Date(trip.plannedDepartureAt).toLocaleString('en-IN') : '—'}
+                  {t(language, 'departure')}: {trip.plannedDepartureAt ? new Date(trip.plannedDepartureAt).toLocaleString('en-IN') : '—'}
                 </Text>
               </Card>
             </Pressable>
@@ -92,7 +92,7 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 13, fontWeight: '700', color: COLORS.text },
   chipTextActive: { color: '#FFFFFF' },
   content: { padding: SPACING.md },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  rowBetween: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'center' },
   tripNo: { fontSize: 16, fontWeight: '800', color: COLORS.navy },
   route: { fontSize: 15, fontWeight: '600', color: COLORS.text, marginTop: 4 },
   meta: { fontSize: 12, color: COLORS.textMuted, marginTop: 3 },

@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useDriverStore } from '../../src/store/useDriverStore';
 import { t } from '../../src/i18n';
+import { label } from '../../src/i18n/labels';
 import { useDriverQuery } from '../../src/services/useDriverQuery';
 import { useSubmission } from '../../src/services/useSubmission';
 import { getSinglePointIfPermitted } from '../../src/services/locationService';
@@ -95,7 +96,7 @@ export default function DeliveryConfirmationScreen() {
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
           {OUTCOMES.map(o => (
             <Pressable key={o} onPress={() => setOutcome(o)} style={[styles.chip, outcome === o && styles.chipActive]}>
-              <Text style={[styles.chipText, outcome === o && styles.chipTextActive]}>{o.replaceAll('_', ' ')}</Text>
+              <Text style={[styles.chipText, outcome === o && styles.chipTextActive]}>{label(language, o)}</Text>
             </Pressable>
           ))}
         </View>
