@@ -1,8 +1,8 @@
 # Phase 9.3 — Handset Testing, Driver App Hardening and Field Readiness
 
-Date: 28 December 2026. Branch `phase-9.3`, from `phase-9.2` at `b90767f`, whose CI run on GitHub passed (9 of 9 jobs). Not pushed.
+Date: 28 December 2026. Branch `phase-9.3`, from `phase-9.2` at `b90767f`. CI passed on GitHub for `b813dfd` (9 of 9 jobs); the tracking recovery fixes after it are not pushed. Handset tests continue.
 
-**Driver field readiness: ready for a supervised trial, not for unsupervised use.** The long tracking run, a phone restart and battery-saver behaviour are untested. **Production: not ready** ([release-readiness.md](release-readiness.md)).
+**Driver field readiness: ready for a supervised trial, not for unsupervised use.** On the evening of 28 December a Xiaomi phone with default settings lost up to 73 minutes of tracking. The fix is proven only for a forced close. The MIUI cleaner, the long run, a phone restart and battery saver are untested. **Production: not ready** ([release-readiness.md](release-readiness.md)).
 
 Device results: [android-device-test-report.md](android-device-test-report.md). Release steps: [android-release-checklist.md](android-release-checklist.md).
 
@@ -29,6 +29,7 @@ Device results: [android-device-test-report.md](android-device-test-report.md). 
 | 17 | Waiting records were shown as "Failed" and sent ones as "Duplicate"; much of the Tamil app was in English; large text and the gesture bar covered labels; finished trips offered "Start Journey" | Emulator |
 | 18 | Every release build was signed with the public debug key without a warning | Release check |
 | 19 | The lockout test suite could make unrelated tests fail at random | Regression |
+| 20 | After the phone killed the app during a trip, the tracking service did not come back until the app was opened | Phone |
 
 Also added: show password, pull to refresh on a trip, a warning about battery saver, and `allowBackup` switched off so trip data does not reach cloud backups.
 
@@ -53,7 +54,7 @@ There is no database migration in this phase; the server still has 10.
 | `npx expo-doctor` | 18 of 18 |
 | Staging | 8 containers healthy; trial balance equal (₹1,97,208.00 on both sides) |
 | Real phone | See the device report. 42-minute walk passed |
-| CI on GitHub for this branch | Not run, because it is not pushed |
+| CI on GitHub for this branch | 9 of 9 jobs passed for `b813dfd` |
 
 | Build | Size | SHA-256 |
 |---|---|---|
@@ -62,7 +63,9 @@ There is no database migration in this phase; the server still has 10.
 
 A bundle was also signed with a temporary private key, since deleted, to prove that route.
 
-The phone has an earlier build of the same day; it needs the test APK above before testing continues.
+The phone has a later test APK with the recovery fix (98,385,043 bytes, `d99959f8ef403c735f017f9b59771cff05761aec6e3e71d3fd7892c0de52b4e6`).
+
+Xiaomi, Redmi and Poco phones need two settings for the driver app: **Autostart** on, and Battery saver on **No restrictions**.
 
 ## Dependencies
 

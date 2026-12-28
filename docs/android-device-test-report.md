@@ -30,6 +30,11 @@ Outages were real (cable unplugged) or simulated with [device-test-proxy.mjs](..
 | Upload after that outage | PASS | All stored positions in one batch, none twice |
 | App swiped away | PASS | Tracking and its notification continue |
 | Notification swiped away | FAIL, fixed | Tracking continued unseen. The app now shows a notification again with the next position |
+| About 3 hours unplugged in the evening (18:21–21:31), MIUI default settings | FAIL, fix under test | MIUI's cleaner killed the app at 19:35, then Android killed it 6 times for low memory. No positions for 73, 50 and 38 minutes, during which the phone moved about 3.2 km, 21 m and 2.1 km. The positions that were recorded all reached the server |
+| Forced close with the first recovery fix | FAIL, fixed | The app crashed when Android restarted it: the location library could not read back its own options |
+| Forced close with the corrected fix, Autostart on, battery "No restrictions" | PASS | Tracking and its notification came back by themselves after 30 s; positions reached the server |
+| Second forced close within about a minute | Observed | Android shows "app has stopped" and does not restart tracking. It resumes when the app is opened |
+| MIUI cleaner ("X" in recent apps) with the fix | NOT EXECUTED | The first attempt was not valid: the app had already been stopped by the test above |
 | Expense with receipt photo, offline | PASS | ₹150 saved, survived closing the app, uploaded once with one clean-scanned photo and its original time |
 | App killed offline and reopened | PASS | Signed in, trip readable from the saved copy, marked as saved; tracking restarted |
 | "Last synced" while records waited | FAIL, fixed | Showed a time although nothing had been sent |
@@ -73,7 +78,7 @@ A driver gets 404 for another driver's trip and cannot write to it; 403 for trip
 |---|---|
 | 60-minute and 2-hour tracking; driving speed | The phone carried in a vehicle by a passenger |
 | Phone restart during a trip | The device owner |
-| Battery saver on; Autostart allowed or refused | The device owner. All results are with MIUI defaults |
+| Battery saver on; the MIUI cleaner with the fix; whether the fix works without Autostart | The device owner |
 | Permission withdrawn, precise/approximate choice, completion and deactivation on the real phone | The device owner. Passed on the emulator |
 | POD photo, signature, gallery and incident photo on the real phone | The device owner. Only the receipt photo was taken there |
 | Fingerprint unlock | An enrolled finger |

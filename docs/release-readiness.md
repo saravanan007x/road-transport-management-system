@@ -5,10 +5,10 @@
 | Dimension | Classification | Evidence / Basis |
 |---|---|---|
 | **1. Development Completion** | **COMPLETE (45/45 Modules)** | All Phases 1–8 modules implemented across `apps/api`, `apps/web`, `apps/customer`, and `apps/driver` (`10` non-destructive Prisma migrations). Phase 9.2 fixed 14 defects in them ([phase-9-2.md](phase-9-2.md)). |
-| **2. Automated Verification** | **PASSING LOCALLY; PHASE 9.3 NOT YET RUN ON GITHUB** | Phase 9.2 passed CI on GitHub (9 of 9 jobs). Phase 9.3 locally: lint and builds clean, 126 unit, 63 PostgreSQL integration and 20 browser tests passed. |
+| **2. Automated Verification** | **PASSING** | Phase 9.2 and Phase 9.3 (`b813dfd`) passed CI on GitHub (9 of 9 jobs each). Later tracking fixes have only had driver type checks and unit tests locally. |
 | **3. Staging Infrastructure Verification** | **PASSING (Local Isolated Docker Staging)** | Rebuilt and migrated to 10 migrations with existing data preserved. All 8 containers healthy; full cross-app lifecycle, malware quarantine, private storage, payment concurrency and lockout across an API restart verified ([phase-9-2.md](phase-9-2.md)). Phase 9.1 evidence: [staging-verification.md](staging-verification.md). |
 | **4. Physical Android Device Verification** | **PARTLY PASSED** | On a Xiaomi 2201116PI (Android 13): sign-in, trip acceptance, 42 minutes of locked-screen tracking without a connection, offline expense with photo and recovery after a kill passed. Long tracking, driving, phone restart, battery saver and POD on the phone are not executed ([report](android-device-test-report.md)). |
-| **4a. Driver Field Readiness** | **SUPERVISED TRIAL ONLY** | Judged separately from production. 19 defects fixed in [Phase 9.3](phase-9-3.md). |
+| **4a. Driver Field Readiness** | **SUPERVISED TRIAL ONLY** | Judged separately from production. 20 defects fixed in [Phase 9.3](phase-9-3.md). Tracking was lost for up to 73 minutes on a Xiaomi phone with default settings; the fix is still under test. |
 | **5. Client Acceptance & CA Statutory Sign-Off** | **PENDING** | Madurai demo environment, UAT checklist, and Chartered Accountant GST/GTA review package are prepared; formal client and CA sign-off have not yet been received. |
 | **6. Production Cutover Authorization** | **NO-GO (HOLD AT STAGING RELEASE CANDIDATE)** | Production deployment is intentionally held until gates 3, 4, and 5 pass and explicit written deployment authorization is granted. |
 
