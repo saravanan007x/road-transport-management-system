@@ -1,5 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
+  forbidOnly: Boolean(process.env.CI),
   testDir: './e2e',
   timeout: 90_000,
   expect: { timeout: 10_000 },
@@ -14,7 +15,7 @@ export default defineConfig({
   ],
   webServer: [
     { command: 'npm run mail:test -w @webd3/api', url: 'http://127.0.0.1:8025/messages', timeout: 30_000, reuseExistingServer: true },
-    { command: 'powershell -NoProfile -ExecutionPolicy Bypass -File ../../scripts/start-api-test.ps1', url: 'http://127.0.0.1:3000/api/auth/me', timeout: 60_000, reuseExistingServer: false },
+    { command: process.env.CI ? 'npm run dev -w @webd3/api' : 'powershell -NoProfile -ExecutionPolicy Bypass -File ../../scripts/start-api-test.ps1', url: 'http://127.0.0.1:3000/api/auth/me', timeout: 60_000, reuseExistingServer: false },
     { command: 'npm run dev', url: 'http://127.0.0.1:5173', timeout: 60_000, reuseExistingServer: false }
   ]
 });

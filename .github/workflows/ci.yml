@@ -1,0 +1,159 @@
+# Checks only: nothing here deploys, and no repository secret is used.
+# Databases are throwaway containers and encryption keys are generated for each run.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'phase-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '22'
+  # Used only by the throwaway database containers below
+  TEST_DB_URL: postgresql://webd3_ci:webd3_ci@127.0.0.1:5432/webd3_transport_test?schema=public
+
+jobs:
+  checks:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Lint and Prisma schema
+            run: npm run lint
+          - name: API build and unit tests
+            run: npm run check -w @webd3/api
+          - name: Admin web build and unit tests
+            run: npm run check -w @webd3/web
+          - name: Customer portal build and unit tests
+            run: npm run check -w @webd3/customer
+          - name: Driver app types, unit tests and Android bundle
+            run: |
+              npm run check -w @webd3/driver
+              cd apps/driver
+              npx expo export --platform android --output-dir "$RUNNER_TEMP/driver-bundle"
+              test -n "$(find "$RUNNER_TEMP/driver-bundle" -name '*.hbc' -size +100k)"
+    env:
+      DATABASE_URL: postgresql://unused:unused@127.0.0.1:5432/unused
+      EXPO_PUBLIC_APP_ENV: development
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npx prisma validate && npx prisma generate
+        working-directory: apps/api
+      - run: ${{ matrix.run }}
+
+  integration:
+    name: PostgreSQL integration tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services: &database
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: webd3_ci
+          POSTGRES_PASSWORD: webd3_ci
+          POSTGRES_DB: webd3_transport_test
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U webd3_ci -d webd3_transport_test"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - name: Isolated test environment
+        run: |
+          {
+            echo "NODE_ENV=test"
+            echo "DATABASE_URL=$TEST_DB_URL"
+            echo "TEST_DATABASE_URL=$TEST_DB_URL"
+            echo "DATA_ENCRYPTION_KEY=$(openssl rand -hex 32)"
+            echo "UPLOAD_DIR=$RUNNER_TEMP/uploads"
+          } >> "$GITHUB_ENV"
+      - run: npx prisma generate && npx prisma migrate deploy
+        working-directory: apps/api
+      - name: Migrations match the schema
+        run: npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+        working-directory: apps/api
+      # Fails, rather than skips, when the test database is missing
+      - run: npm run test:integration -w @webd3/api
+
+  e2e:
+    name: Browser tests (${{ matrix.app }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [web, customer]
+    services: *database
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - name: Isolated test environment
+        run: |
+          {
+            echo "NODE_ENV=test"
+            echo "DATABASE_URL=$TEST_DB_URL"
+            echo "TEST_DATABASE_URL=$TEST_DB_URL"
+            echo "DATA_ENCRYPTION_KEY=$(openssl rand -hex 32)"
+            echo "UPLOAD_DIR=$RUNNER_TEMP/uploads"
+            echo "PORT=3000"
+            echo "APP_ORIGIN=http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5174,http://localhost:5174"
+            echo "SMTP_HOST=127.0.0.1"
+            echo "SMTP_PORT=1025"
+            echo "SMTP_FROM=no-reply@example.test"
+          } >> "$GITHUB_ENV"
+      - run: npx prisma generate && npx prisma migrate deploy
+        working-directory: apps/api
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e -w @webd3/${{ matrix.app }}
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-${{ matrix.app }}
+          path: apps/${{ matrix.app }}/test-results
+          retention-days: 7
+
+  # One required check for branch protection. A skipped or cancelled job counts as a failure.
+  ci:
+    name: CI passed
+    if: always()
+    needs: [checks, integration, e2e]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done

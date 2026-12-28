@@ -52,6 +52,8 @@ $env:PATH = "$(Join-Path $Jdk17Home 'bin');$(Join-Path $AndroidSdkDir 'platform-
 $env:GRADLE_OPTS = '-Djava.net.preferIPv4Stack=true -Xmx2048m'
 $env:EXPO_PUBLIC_APP_ENV = $AppEnv
 $env:EXPO_PUBLIC_API_URL = $ApiUrl
+# On Windows Gradle passes the entry file relative to apps/driver, so Metro must not resolve it from the monorepo root
+$env:EXPO_NO_METRO_WORKSPACE_ROOT = '1'
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
 $driverDir = Join-Path $repoRoot 'apps\driver'
