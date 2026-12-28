@@ -59,6 +59,11 @@ const opsMetrics = {
 
 export function recordAuthFailure() { opsMetrics.authFailures++; }
 export function recordAuthLockout() { opsMetrics.authLockouts++; }
+/** Callers must pass only hashed or internal identifiers, never email addresses, phone numbers or IP addresses. */
+export function logSecurityEvent(event: string, detail: Record<string, unknown>) {
+  if (process.env.NODE_ENV === 'test') return;
+  console.warn(JSON.stringify({ timestamp: new Date().toISOString(), level: 'warn', event, ...detail }));
+}
 export function recordQuarantinedUpload() { opsMetrics.quarantinedUploads++; }
 
 export function structuredLogMiddleware(req: Request, res: Response, next: NextFunction) {

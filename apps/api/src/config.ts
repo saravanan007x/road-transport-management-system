@@ -1,3 +1,5 @@
+import { lockoutSettings } from './login-throttle';
+
 export interface ValidatedEnv {
   nodeEnv: string;
   isProduction: boolean;
@@ -84,6 +86,8 @@ export function validateEnvironment(env: NodeJS.ProcessEnv = process.env): Valid
   if (!Number.isFinite(sessionTtlDays) || sessionTtlDays < 1 || sessionTtlDays > 30) {
     errors.push('SESSION_TTL_DAYS must be between 1 and 30');
   }
+
+  try { lockoutSettings('staff', env); } catch (e) { errors.push((e as Error).message); }
 
   if (errors.length > 0) {
     throw new Error(`Invalid environment configuration:\n - ${errors.join('\n - ')}`);

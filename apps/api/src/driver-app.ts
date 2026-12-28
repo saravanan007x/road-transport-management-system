@@ -12,7 +12,8 @@ import { IdempotentClaim, inTransaction, lockValue, runIdempotent } from './idem
 import { formatMoney, mulMicros, toMicros } from './pricing';
 import { reconcileDeliveryQuantities } from './deliveries';
 import { getStorageProvider, sanitizeFilename, scanUploadedBuffer, sha256Hex, validateDocumentFile } from './storage';
-import { recordAuthFailure, recordAuthLockout, recordQuarantinedUpload } from './logger';
+import { recordQuarantinedUpload } from './logger';
+import { beginLoginAttempt } from './login-throttle';
 import { MailService } from './mail';
 import { generateVoucherPdf } from './pdf';
 
@@ -22,13 +23,6 @@ const num = z.union([z.string().regex(/^\d{1,14}(\.\d{1,4})?$/), z.number().nonn
 const dt = z.string().datetime({ offset: true });
 
 const DUMMY_HASH = bcrypt.hashSync('driver-timing-equalization-2026!', 10);
-const driverLockMap = new Map<string, number[]>();
-const LOCK_WINDOW_MS = 15 * 60 * 1000;
-
-export function clearDriverLoginLockouts() {
-  driverLockMap.clear();
-}
-
 function parse<T extends z.ZodTypeAny>(schema: T, value: unknown): z.infer<T> {
   const res = schema.safeParse(value);
   if (!res.success) throw new BadRequestException(res.error.flatten());
@@ -343,15 +337,7 @@ export class DriverAppService {
     const rawId = d.identifier.trim();
     const normalizedEmail = rawId.toLowerCase();
     const normalizedPhone = rawId.replace(/[\s-]/g, '');
-    const lockKey = `${normalizedEmail}|${req.ip || 'unknown'}`;
-    const now = Date.now();
-    const maxAttempts = process.env.LOGIN_LOCKOUT_THRESHOLD ? Number(process.env.LOGIN_LOCKOUT_THRESHOLD) : (process.env.NODE_ENV === 'test' ? 50 : 10);
-    const recent = (driverLockMap.get(lockKey) || []).filter(ts => now - ts < LOCK_WINDOW_MS);
-    if (recent.length >= maxAttempts) {
-      recordAuthLockout();
-      if (res?.setHeader) res.setHeader('Retry-After', String(Math.ceil(LOCK_WINDOW_MS / 1000)));
-      throw new HttpException('Too many failed sign-in attempts. Please wait 15 minutes or contact your transport office.', HttpStatus.TOO_MANY_REQUESTS);
-    }
+    const attempt = await beginLoginAttempt(this.db, 'driver', normalizedEmail.replace(/[\s-]/g, ''), req, res);
 
     const user = await this.db.user.findFirst({
       where: {
@@ -364,13 +350,11 @@ export class DriverAppService {
     const hashToCompare = user?.passwordHash || DUMMY_HASH;
     const matches = await bcrypt.compare(d.password, hashToCompare);
     if (!user || !user.active || !user.driver || !user.driver.active || (user.company && !user.company.active) || !matches) {
-      recent.push(now);
-      driverLockMap.set(lockKey, recent);
-      recordAuthFailure();
+      attempt.failed();
       throw new UnauthorizedException('Invalid driver credentials');
     }
 
-    driverLockMap.delete(lockKey);
+    await attempt.succeeded();
     const accessToken = newToken();
     const ttlDays = Math.min(30, Math.max(1, Number(process.env.DRIVER_SESSION_TTL_DAYS || 14)));
     const expiresAt = new Date(Date.now() + ttlDays * 86400000);

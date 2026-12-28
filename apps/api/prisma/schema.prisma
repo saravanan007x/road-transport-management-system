@@ -1423,6 +1423,13 @@ model IdempotencyKey {
   @@unique([companyId,operation,key])
 }
 
+model LoginThrottle {
+  key String @id
+  attempts Int
+  expiresAt DateTime
+  @@index([expiresAt])
+}
+
 model CashBankAccount {
   id String @id @default(uuid())
   companyId String

@@ -33,7 +33,8 @@ import { Actor, actorFromRequest, branchWhere, checkUuid, defaults, extractSessi
 import { nextDocumentNumber, recordActivity } from './sequences';
 import { calculateFreight, formatMoney, toMicros } from './pricing';
 import { getStorageProvider, sanitizeFilename, scanUploadedBuffer, sha256Hex, validateDocumentFile } from './storage';
-import { recordAuthFailure, recordAuthLockout, recordQuarantinedUpload } from './logger';
+import { recordQuarantinedUpload } from './logger';
+import { beginLoginAttempt } from './login-throttle';
 import { inTransaction, lockRows } from './idempotency';
 import { MailService } from './mail';
 import { PaymentsService } from './payments';
@@ -73,13 +74,10 @@ const num = z.union([z.string().regex(/^\d{1,14}(\.\d{1,3})?$/), z.number().nonn
 const dt = z.string().datetime({ offset: true });
 
 const DUMMY_HASH = bcrypt.hashSync('customer-portal-timing-equalize-2026!', 10);
-const customerLockMap = new Map<string, number[]>();
 const publicTrackRateMap = new Map<string, number[]>();
-const LOCK_WINDOW_MS = 15 * 60 * 1000;
 const PUBLIC_TRACK_WINDOW_MS = 60 * 1000;
 
 export function clearCustomerPortalRateLimits() {
-  customerLockMap.clear();
   publicTrackRateMap.clear();
 }
 
@@ -655,12 +653,7 @@ export class CustomerPortalService {
   async login(body: unknown, req: Request, res: Response) {
     const d = parse(customerLoginSchema, body);
     const key = d.email.toLowerCase();
-    const now = Date.now();
-    const attempts = (customerLockMap.get(key) || []).filter(t => now - t < LOCK_WINDOW_MS);
-    if (attempts.length >= 5) {
-      recordAuthLockout();
-      throw new HttpException('Too many failed sign-in attempts. Please wait 15 minutes.', HttpStatus.TOO_MANY_REQUESTS);
-    }
+    const attempt = await beginLoginAttempt(this.db, 'customer', key, req, res);
 
     const user = await this.db.user.findUnique({
       where: { email: key },
@@ -668,12 +661,10 @@ export class CustomerPortalService {
     });
     const ok = await bcrypt.compare(d.password, user?.passwordHash || DUMMY_HASH);
     if (!user || !ok || !user.active || !user.customerId || !user.customer || !user.customer.active || !user.customer.portalEnabled || (user.company && !user.company.active)) {
-      attempts.push(now);
-      customerLockMap.set(key, attempts);
-      recordAuthFailure();
+      attempt.failed();
       throw new UnauthorizedException('Invalid credentials or customer portal access is disabled');
     }
-    customerLockMap.delete(key);
+    await attempt.succeeded();
 
     const token = newToken();
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);

@@ -6,7 +6,6 @@ import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import { AppModule } from './module';
 import { Db } from './db';
-import { clearDriverLoginLockouts } from './driver-app';
 import { SafeExceptionFilter } from './logger';
 
 const hasTestDb = Boolean(process.env.TEST_DATABASE_URL);
@@ -40,7 +39,6 @@ describeDb('Phase 7 Driver Mobile Application (Modules 26-35) PostgreSQL Integra
     process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
     process.env.DATA_ENCRYPTION_KEY = process.env.DATA_ENCRYPTION_KEY || 'b1c2d3e4f5a69788796a5b4c3d2e1f0a1b2c3d4e5f60718293a4b5c6d7e8f902';
     process.env.NODE_ENV = 'test';
-    clearDriverLoginLockouts();
 
     const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = mod.createNestApplication();

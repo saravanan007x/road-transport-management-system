@@ -6,7 +6,6 @@ import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import { AppModule } from './module';
 import { Db } from './db';
-import { clearFailedLoginCounters } from './auth';
 import { SafeExceptionFilter } from './logger';
 
 const hasTestDb = Boolean(process.env.TEST_DATABASE_URL);
@@ -41,7 +40,6 @@ describeDb('Phase 6 Security Hardening, Multi-Tenant Audit, ClamAV Quarantine & 
     process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
     process.env.DATA_ENCRYPTION_KEY = process.env.DATA_ENCRYPTION_KEY || 'b1c2d3e4f5a69788796a5b4c3d2e1f0a1b2c3d4e5f60718293a4b5c6d7e8f902';
     process.env.NODE_ENV = 'test';
-    clearFailedLoginCounters();
 
     const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = mod.createNestApplication();

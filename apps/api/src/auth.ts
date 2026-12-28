@@ -1,11 +1,12 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, HttpException, HttpStatus, Inject, Injectable, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Injectable, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
 import { IsEmail, IsNotEmpty, IsOptional, IsString, MinLength } from 'class-validator';
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { Db } from './db';
 import { actorFromRequest, defaults, hashToken, newToken } from './security';
 import { MailService } from './mail';
-import { recordAuthFailure, recordAuthLockout } from './logger';
+import { logSecurityEvent } from './logger';
+import { beginLoginAttempt } from './login-throttle';
 
 class OnboardDto { @IsString() @IsNotEmpty() companyName!: string; @IsString() @IsNotEmpty() address!: string; @IsString() @IsNotEmpty() phone!: string; @IsEmail() companyEmail!: string; @IsOptional() @IsString() gstin?: string; @IsString() @IsNotEmpty() ownerName!: string; @IsEmail() ownerEmail!: string; @IsString() @MinLength(12) password!: string; }
 class LoginDto { @IsEmail() email!: string; @IsString() password!: string; }
@@ -14,19 +15,6 @@ class ResetDto { @IsString() token!: string; @IsString() @MinLength(12) password
 
 // Precomputed dummy bcrypt hash for constant-time comparison when an account does not exist
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync('dummy-timing-equalization-value-2026!', 10);
-
-// Per-account + IP sliding-window brute-force lockout (15-minute window)
-const failedLoginAttempts = new Map<string, number[]>();
-const LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
-
-export function clearFailedLoginCounters() {
-  failedLoginAttempts.clear();
-}
-
-function maxFailedAttempts(): number {
-  if (process.env.LOGIN_LOCKOUT_THRESHOLD) return Number(process.env.LOGIN_LOCKOUT_THRESHOLD);
-  return process.env.NODE_ENV === 'test' ? 50 : 10;
-}
 
 function cookieOptions() {
   const secure = process.env.COOKIE_SECURE !== undefined
@@ -55,23 +43,14 @@ export class AuthService {
 
   async login(dto: LoginDto, req: Request, res: Response) {
     const email = dto.email.trim().toLowerCase();
-    const lockKey = `${email}|${req?.ip || 'unknown'}`;
-    const now = Date.now();
-    const recent = (failedLoginAttempts.get(lockKey) || []).filter(ts => now - ts < LOCKOUT_WINDOW_MS);
-    if (recent.length >= maxFailedAttempts()) {
-      recordAuthLockout();
-      if (res?.setHeader) res.setHeader('Retry-After', String(Math.ceil(LOCKOUT_WINDOW_MS / 1000)));
-      throw new HttpException('Too many failed sign-in attempts. Please wait 15 minutes or reset your password.', HttpStatus.TOO_MANY_REQUESTS);
-    }
+    const attempt = await beginLoginAttempt(this.db, 'staff', email, req, res);
 
     const user = await this.db.user.findUnique({ where: { email }, include: { company: true } });
     const hashToCompare = user?.passwordHash || DUMMY_PASSWORD_HASH;
     const passwordMatches = await bcrypt.compare(dto.password, hashToCompare);
 
     if (!user || !user.active || (user.company && !user.company.active) || !passwordMatches) {
-      recent.push(now);
-      failedLoginAttempts.set(lockKey, recent);
-      recordAuthFailure();
+      attempt.failed();
       if (user?.companyId && this.db.auditEvent?.create) {
         await this.db.auditEvent.create({
           data: { companyId: user.companyId, actorId: user.id, action: 'AUTH_LOGIN_FAILED', entity: 'session', entityId: user.id, detail: { ip: req?.ip || null } }
@@ -80,7 +59,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    failedLoginAttempts.delete(lockKey);
+    await attempt.succeeded();
     const token = newToken();
     const opts = cookieOptions();
     await this.db.session.create({
@@ -142,7 +121,8 @@ export class AuthService {
     if (user?.active) {
       const token = newToken();
       await this.db.passwordReset.create({ data: { userId: user.id, companyId: user.companyId, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + 30 * 60000) } });
-      await this.mail.sendPasswordReset(user.email, token);
+      // Neither a mail failure nor its delay may reveal that the account exists
+      void this.mail.sendPasswordReset(user.email, token).catch(() => logSecurityEvent('password_reset_mail_failed', { userId: user.id }));
       if (process.env.NODE_ENV === 'test') return { ok: true, developmentResetToken: token };
     }
     return { ok: true };
