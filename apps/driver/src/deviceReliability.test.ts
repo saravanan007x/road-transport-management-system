@@ -546,7 +546,7 @@ describe('Phase 9.3: records survive the road', () => {
     offline();
     await app.loc.startAuthorizedTripTracking(TRIP);
     const first = fix(Date.now() + 1000);
-    await deliver(first);
+    await Promise.all([deliver(first), deliver(first)]);
     await deliver(first, fix(Date.now() + 2000));
     expect(await app.db.countUnsyncedGps(TRIP)).toBe(2);
   });

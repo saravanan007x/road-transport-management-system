@@ -188,6 +188,7 @@ export async function purgeOldHistory(now = Date.now()): Promise<void> {
     AND NOT EXISTS (SELECT 1 FROM upload_queue u WHERE u.parent_operation_id = sync_queue.client_operation_id)`, [now - 7 * 86400_000]);
 }
 
+/** The location service and a direct request can hand over the same reading at the same moment; it is stored once. */
 export async function bufferGpsPoint(pt: {
   tripId: string;
   latitude: number;
@@ -202,8 +203,8 @@ export async function bufferGpsPoint(pt: {
   const id = createClientUuid();
   await db.runAsync(
     `INSERT OR IGNORE INTO gps_buffer (client_event_id, trip_id, latitude, longitude, accuracy_meters, speed_kmh, heading_deg, recorded_at, is_offline_buffered, synced)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-    [id, pt.tripId, pt.latitude, pt.longitude, pt.accuracyMeters ?? null, pt.speedKmh ?? null, pt.headingDeg ?? null, pt.recordedAt, pt.isOfflineBuffered ? 1 : 0]
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 0 WHERE NOT EXISTS (SELECT 1 FROM gps_buffer WHERE trip_id = ? AND recorded_at = ?)`,
+    [id, pt.tripId, pt.latitude, pt.longitude, pt.accuracyMeters ?? null, pt.speedKmh ?? null, pt.headingDeg ?? null, pt.recordedAt, pt.isOfflineBuffered ? 1 : 0, pt.tripId, pt.recordedAt]
   );
   return id;
 }
