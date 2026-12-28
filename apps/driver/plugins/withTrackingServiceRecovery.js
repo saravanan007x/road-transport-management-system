@@ -22,6 +22,18 @@ const EDITS = [
     '        Log.w(TAG, "Android refused to start the location service", e)\n' +
     '        return\n' +
     '      }\n'
+  ],
+  // Options read back after a restart hold JSON nulls, which the library cannot turn into a bundle: the app would crash
+  [
+    '      val serviceOptions = options.getArguments(FOREGROUND_SERVICE_KEY).toBundle()\n',
+    '      val savedOptions = task.options[FOREGROUND_SERVICE_KEY] as Map<*, *>\n' +
+    '      val serviceOptions = Bundle()\n' +
+    '      for ((key, value) in savedOptions) {\n' +
+    '        when (value) {\n' +
+    '          is String -> serviceOptions.putString(key as String, value)\n' +
+    '          is Boolean -> serviceOptions.putBoolean(key as String, value)\n' +
+    '        }\n' +
+    '      }\n'
   ]
 ];
 
