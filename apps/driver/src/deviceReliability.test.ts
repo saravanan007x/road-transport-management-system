@@ -6,6 +6,7 @@ const device = vi.hoisted(() => ({
   sqlite: null as any,
   secure: new Map<string, string>(),
   files: new Map<string, number>(),
+  notices: new Map<string, string>(),
   updatesRunning: false,
   foreground: 'granted',
   background: 'granted',
@@ -36,7 +37,15 @@ vi.mock('expo-file-system', () => ({
   copyAsync: async ({ from, to }: { from: string; to: string }) => { device.files.set(to, device.files.get(from)!); },
   deleteAsync: async (uri: string) => { for (const f of [...device.files.keys()]) if (f.startsWith(uri)) device.files.delete(f); }
 }));
-vi.mock('expo-notifications', () => ({ requestPermissionsAsync: async () => ({ granted: true }) }));
+vi.mock('expo-notifications', () => ({
+  AndroidImportance: { LOW: 2 },
+  requestPermissionsAsync: async () => ({ granted: true }),
+  getPermissionsAsync: async () => ({ granted: true }),
+  setNotificationChannelAsync: async () => {},
+  getPresentedNotificationsAsync: async () => [...device.notices.values()].map(title => ({ request: { content: { title } } })),
+  scheduleNotificationAsync: async (n: any) => { device.notices.set(n.identifier, n.content.title); },
+  dismissNotificationAsync: async (id: string) => { device.notices.delete(id); }
+}));
 vi.mock('expo-local-authentication', () => ({}));
 vi.mock('expo-task-manager', () => ({ defineTask: (_name: string, fn: any) => { device.task = fn; } }));
 vi.mock('expo-location', () => ({
@@ -48,13 +57,15 @@ vi.mock('expo-location', () => ({
   hasServicesEnabledAsync: async () => device.servicesOn,
   getCurrentPositionAsync: async () => null,
   hasStartedLocationUpdatesAsync: async () => device.updatesRunning,
-  startLocationUpdatesAsync: async () => {
+  startLocationUpdatesAsync: async (_name: string, options: any) => {
     if (device.startFails) throw new Error('refused');
+    device.notices.set('service', options.foregroundService.notificationTitle);
     device.updatesRunning = true;
   },
   stopLocationUpdatesAsync: async () => {
     if (!device.updatesRunning) throw new Error('not registered');
     device.updatesRunning = false;
+    device.notices.delete('service');
   }
 }));
 
@@ -104,6 +115,7 @@ beforeEach(() => {
   device.sqlite = new DatabaseSync(':memory:');
   device.secure.clear();
   device.files.clear();
+  device.notices.clear();
   device.updatesRunning = false;
   device.task = null;
   signIn();
@@ -539,6 +551,22 @@ describe('Phase 9.3: records survive the road', () => {
     expect(await app.loc.getTrackingStatus()).toMatchObject({ state: 'INTERRUPTED', issue: 'SERVICE_STOPPED' });
     device.startFails = false;
     expect(await app.loc.getTrackingStatus()).toMatchObject({ state: 'ACTIVE_BACKGROUND' });
+  });
+
+  it('always shows that location is shared, also after the driver swiped the notification away', async () => {
+    const app = await launch();
+    accepts();
+    await app.loc.startAuthorizedTripTracking(TRIP);
+    expect([...device.notices.keys()]).toEqual(['service']);
+    device.notices.clear();
+    await deliver(fix(Date.now() + 1000));
+    expect([...device.notices.keys()]).toEqual(['trip-tracking']);
+    await app.loc.stopAuthorizedTripTracking();
+    expect(device.notices.size).toBe(0);
+    await app.loc.startAuthorizedTripTracking(TRIP);
+    device.notices.clear();
+    await app.loc.getTrackingStatus();
+    expect([...device.notices.keys()]).toEqual(['service']);
   });
 
   it('stores a reading once when the service and the first request deliver the same one', async () => {

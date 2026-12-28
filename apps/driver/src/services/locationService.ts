@@ -6,6 +6,7 @@ import { resolveMobileConfig } from './config';
 import { bufferGpsPoint, countUnsyncedGps, getAppState, setAppState } from '../offline/database';
 import { isAcceptableGpsAccuracy } from '../offline/syncUtils';
 import { registerTrackingRefusedHandler, runOfflineSync } from '../offline/syncEngine';
+import { isTrackingNoticeVisible, removeTrackingNotice, restoreTrackingNotice, TRACKING_NOTICE } from './trackingNotice';
 import { deriveTrackingStatus, LocationPermission, StopReason, TrackingStatus } from './trackingState';
 
 export const DRIVER_GPS_TASK_NAME = 'WEBD3_DRIVER_ACTIVE_TRIP_GPS';
@@ -46,6 +47,7 @@ async function recordLocations(locations: Location.LocationObject[], maxAccuracy
     lastFixAt = Math.max(lastFixAt, loc.timestamp);
     await setAppState('tracking_last_fix_at', String(lastFixAt));
   }
+  await restoreTrackingNotice().catch(() => {});
   await runOfflineSync(false).catch(() => {});
 }
 
@@ -58,11 +60,14 @@ async function stopLocationUpdates(): Promise<void> {
   serviceStarted = false;
   // Rejects when nothing is registered, which is the wanted outcome
   await Location.stopLocationUpdatesAsync(DRIVER_GPS_TASK_NAME).catch(() => {});
+  await removeTrackingNotice();
 }
 
 // True once Android has accepted the visible location service in this process. After an app update, crash or restart the
 // phone reports the updates as registered although that service is gone, and they would end when the app is closed.
 let serviceStarted = false;
+let noticeCheckedAt = 0;
+const NOTICE_CHECK_MS = 60_000;
 
 /** Android allows this only while the app is on screen, and rejects otherwise. */
 async function startLocationService(): Promise<void> {
@@ -74,12 +79,13 @@ async function startLocationService(): Promise<void> {
     distanceInterval: cfg.gpsDistanceMeters,
     showsBackgroundLocationIndicator: true,
     foregroundService: {
-      notificationTitle: 'Web D3 Trip Tracking Active',
-      notificationBody: 'Sharing location for your assigned active trip. Tap to open Web D3 Driver.',
+      notificationTitle: TRACKING_NOTICE.title,
+      notificationBody: TRACKING_NOTICE.body,
       notificationColor: '#0B1F3A'
     }
   });
   serviceStarted = true;
+  await removeTrackingNotice();
 }
 
 export async function startAuthorizedTripTracking(tripId: string): Promise<{ started: boolean; error?: 'PERMISSION' | 'LOCATION_OFF' | 'SERVICE' }> {
@@ -130,7 +136,12 @@ export async function getTrackingStatus(): Promise<TrackingStatus> {
   // A service started while location was off never receives anything, so start it again once location is back
   if (!servicesEnabled) serviceStarted = false;
   const running = async () => serviceStarted && await Location.hasStartedLocationUpdatesAsync(DRIVER_GPS_TASK_NAME).catch(() => false);
-  if (tripId && servicesEnabled && !(await running())) await startLocationService().catch(() => { serviceStarted = false; });
+  let restart = !(await running());
+  if (!restart && tripId && Date.now() - noticeCheckedAt >= NOTICE_CHECK_MS) {
+    noticeCheckedAt = Date.now();
+    restart = !(await isTrackingNoticeVisible().catch(() => true)); // starting it again shows its notification again
+  }
+  if (tripId && servicesEnabled && restart) await startLocationService().catch(() => { serviceStarted = false; });
   return deriveTrackingStatus({
     tripId,
     permission,
