@@ -32,7 +32,7 @@ export default function SyncCenterScreen() {
       const res = await runOfflineSync(true);
       setSummary(`Synced: ${res.applied} applied, ${res.gpsUploaded} GPS points, ${res.photosUploaded} photos, ${res.duplicates} duplicates, ${res.conflicts} conflicts, ${res.deferred} deferred.`);
       await load();
-      setSyncStatus(await countPendingQueueItems().catch(() => 0), res.syncedAt);
+      setSyncStatus(await countPendingQueueItems().catch(() => 0), res.syncedAt ?? undefined);
     } finally {
       setBusy(false);
     }

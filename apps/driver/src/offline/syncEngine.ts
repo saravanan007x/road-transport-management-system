@@ -1,5 +1,5 @@
 import { ApiError, driverApi } from '../services/apiClient';
-import { BufferedGpsPoint, deleteAnsweredGps, getUnsyncedGps, listTripsWithUnsyncedGps, listUnsentOperations, purgeOldHistory, setAppState, updateQueueItemStatus } from './database';
+import { BufferedGpsPoint, countPendingQueueItems, deleteAnsweredGps, getUnsyncedGps, listTripsWithUnsyncedGps, listUnsentOperations, purgeOldHistory, setAppState, updateQueueItemStatus } from './database';
 import { computeBackoffMs, orderSyncOperations } from './syncUtils';
 import { flushUploads } from './uploads';
 
@@ -10,7 +10,8 @@ export interface SyncRunSummary {
   conflicts: number;
   deferred: number;
   photosUploaded: number;
-  syncedAt: string;
+  /** Set only when nothing is left to send; a run that skipped waiting records is not a completed sync. */
+  syncedAt: string | null;
 }
 
 const MAX_GPS_BATCHES_PER_TRIP = 20;
@@ -84,7 +85,7 @@ async function syncOnce(forceRetry: boolean): Promise<SyncRunSummary> {
         deferred += points.length;
         if (err instanceof ApiError && err.status === 401) {
           // Signed out: nothing else can upload, so leave the queue untouched for the next sign-in
-          return { gpsUploaded, applied, duplicates, conflicts, deferred, photosUploaded: 0, syncedAt: new Date().toISOString() };
+          return { gpsUploaded, applied, duplicates, conflicts, deferred, photosUploaded: 0, syncedAt: null };
         }
         break;
       }
@@ -150,5 +151,5 @@ async function syncOnce(forceRetry: boolean): Promise<SyncRunSummary> {
   // 3. Photos last: they need the server id of the record they belong to
   const photos = await flushUploads(forceRetry);
   await purgeOldHistory();
-  return { gpsUploaded, applied, duplicates, conflicts: conflicts + photos.refused, deferred: deferred + photos.deferred, photosUploaded: photos.uploaded, syncedAt: new Date().toISOString() };
+  return { gpsUploaded, applied, duplicates, conflicts: conflicts + photos.refused, deferred: deferred + photos.deferred, photosUploaded: photos.uploaded, syncedAt: await countPendingQueueItems() === 0 ? new Date().toISOString() : null };
 }

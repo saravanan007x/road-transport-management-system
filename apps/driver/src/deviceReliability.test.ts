@@ -569,6 +569,19 @@ describe('Phase 9.3: records survive the road', () => {
     expect([...device.notices.keys()]).toEqual(['service']);
   });
 
+  it('does not claim a completed sync while records wait, and retries soon after reconnecting', async () => {
+    const app = await launch();
+    const o = office();
+    o.mode = 'offline';
+    await app.submit(expense());
+    for (let i = 0; i < 6; i++) await app.sync.runOfflineSync(true); // retry delay is now 8 minutes
+    expect((await app.sync.runOfflineSync(false)).syncedAt).toBeNull();
+    o.mode = 'ok';
+    await app.resume.refreshTracking();
+    expect(o.applied.size).toBe(1);
+    expect(app.store.getState()).toMatchObject({ pendingSyncCount: 0, lastSyncAt: expect.any(String) });
+  });
+
   it('stores a reading once when the service and the first request deliver the same one', async () => {
     const app = await launch();
     offline();

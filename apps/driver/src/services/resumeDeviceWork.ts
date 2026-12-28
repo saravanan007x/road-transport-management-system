@@ -7,6 +7,9 @@ import { getTrackingStatus } from './locationService';
 
 const AUTHORIZATION_CHECK_MS = 60_000;
 let lastAuthorizationCheck = 0;
+// Retry delays grow to 8 minutes while offline; with the app open the driver should not wait that long after reconnecting
+const RETRY_WHILE_OPEN_MS = 60_000;
+let lastFullRetry = 0;
 
 /** After sign-in or relaunch: show tracking that is still running and upload anything left on the device. */
 export async function resumeDeviceWork(): Promise<void> {
@@ -14,7 +17,7 @@ export async function resumeDeviceWork(): Promise<void> {
   await renewSessionIfExpiring();
   await refreshTracking();
   const result = await runOfflineSync(false).catch(() => null);
-  setSyncStatus(await countPendingQueueItems().catch(() => 0), result?.syncedAt);
+  setSyncStatus(await countPendingQueueItems().catch(() => 0), result?.syncedAt ?? undefined);
   await refreshTracking();
   await saveForOffline().catch(() => {});
 }
@@ -45,9 +48,11 @@ export async function refreshTracking(): Promise<void> {
     await uploadGps(tripId, []).catch(() => {});
   }
   setTracking(await getTrackingStatus().catch(() => null));
-  // Sends waiting records as soon as the connection is back; each record keeps its own retry delay
+  // Sends waiting records soon after the connection is back
   const pending = await countPendingQueueItems().catch(() => 0);
-  const result = pending > 0 ? await runOfflineSync(false).catch(() => null) : null;
-  if (result) setSyncStatus(await countPendingQueueItems().catch(() => 0), result.deferred === 0 ? result.syncedAt : undefined);
+  const retryAll = pending > 0 && Date.now() - lastFullRetry >= RETRY_WHILE_OPEN_MS;
+  if (retryAll) lastFullRetry = Date.now();
+  const result = pending > 0 ? await runOfflineSync(retryAll).catch(() => null) : null;
+  if (result) setSyncStatus(await countPendingQueueItems().catch(() => 0), result.syncedAt ?? undefined);
   else setSyncStatus(pending);
 }
