@@ -4,14 +4,15 @@ const { withDangerousMod } = require('expo/config-plugins');
 
 // When a phone kills the app during a trip, Android wakes it again for the next position, but expo-location refuses to
 // start its visible service unless the app is on screen. Without that service the app is killed again and again, and on
-// a Xiaomi phone positions went missing for over an hour. Android does allow the start from the background when the
-// driver has exempted the app from battery optimisation, so try it then. Android's refusal must not crash the app.
+// a Xiaomi phone positions went missing for over an hour. So try it from the background too. Android allows that when
+// the driver has exempted the app from battery optimisation; its refusal must not crash the app. A location service
+// started in the background also needs "allow all the time", otherwise Android 14 and later end the app.
 const EDITS = [
   [
     '    if (!AppForegroundedSingleton.isForegrounded) {\n',
-    '    val exempt = (context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)\n' +
-    '      ?.isIgnoringBatteryOptimizations(context.packageName) == true\n' +
-    '    if (!AppForegroundedSingleton.isForegrounded && !exempt) {\n'
+    '    val allowedInBackground = context.checkSelfPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==\n' +
+    '      android.content.pm.PackageManager.PERMISSION_GRANTED\n' +
+    '    if (!AppForegroundedSingleton.isForegrounded && !allowedInBackground) {\n'
   ],
   [
     '      context.startForegroundService(serviceIntent)\n',
