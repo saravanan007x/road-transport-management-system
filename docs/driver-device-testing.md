@@ -1,8 +1,8 @@
 # Physical Android Device Verification & Release Build Guide
 
 ## Current Verification Status
-- **Release APK for handset testing**: built 28 December 2026 at `apps/driver/android/app/build/outputs/apk/release/app-release.apk` (93.75 MB, debug-key signed; checksum in [phase-9-2.md](phase-9-2.md#android-build)). It needs no development server. Do not use the older debug APK.
-- **Physical handset testing**: **BLOCKED**. No device was attached on 28 December. In Phase 9.1 a Xiaomi phone refused the install (`INSTALL_FAILED_USER_RESTRICTED`). On the phone, turn on Developer options → *USB debugging* and *Install via USB*, then approve the prompt. No on-device result is claimed.
+- **Partly passed** on a Xiaomi 2201116PI, Android 13, on 28 December 2026. Results and open tests: [android-device-test-report.md](android-device-test-report.md).
+- **Build and checksum**: [phase-9-3.md](phase-9-3.md#results).
 
 ## 1. Connecting a Physical Android Device (No `10.0.2.2` Emulator Address!)
 1. Enable **Developer Options → USB Debugging** on the Android handset and connect via USB.
@@ -22,10 +22,7 @@
 
 ## 2. APK Size Analysis & Release Optimization
 - Why debug APK is `153.9 MB`: Universal debug builds bundle all 4 native ABIs (`armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`), unstripped debug symbols, and unminified JS/Hermes assets.
-- For Staging/Production distribution:
-  1. Generate a private release keystore **outside Git** (`keytool -genkeypair -v -keystore webd3-driver-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias webd3-driver`).
-  2. Enable R8/ProGuard shrinking (`android.enableProguardInReleaseBuilds=true`) and build an **Android App Bundle (`.aab`)** via `.\scripts\build-driver-apk.ps1 -Profile staging -GradleTask bundleRelease` (reduces per-device download size to ~25–35 MB via Google Play ABI splits without removing native modules).
-  3. Never commit `.jks` files or keystore passwords to Git.
+- For distribution, build a signed App Bundle as described in [android-release-checklist.md](android-release-checklist.md).
 
 ## 3. Physical Handset Acceptance Checklist (Execute on Real Device)
 - [ ] Cold launch, sign in as `driver.muthu@vaigai-demo.test` (mobile number or email), switch language to Tamil (`தமிழ்`).

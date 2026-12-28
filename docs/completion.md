@@ -137,3 +137,10 @@ Before deploying to a live customer production environment, the deployment team 
 - **Verified**: 105 unit, 59 PostgreSQL integration and 20 browser tests; staging rebuilt with 10 migrations and existing data preserved; payment concurrency and lockout checked in containers; release-mode test APK built.
 - **Not verified**: physical handset (none attached) and CI on GitHub (nothing pushed).
 - **Release Decision**: **NOT READY FOR PRODUCTION**. Handset testing, private release signing, client acceptance, Chartered Accountant approval and production infrastructure are outstanding.
+
+
+### Phase 9.3 — Handset Testing and Driver App Hardening (28 December 2026)
+- **Fixed**: 19 defects, among them duplicate records after a lost answer, no offline start, lost POD photos, 100 m positions, false background tracking after an update, and a camera that opened only once on Android 16. Full list: `docs/phase-9-3.md`.
+- **Real phone** (Xiaomi, Android 13): sign-in, acceptance, 42 minutes of offline locked-screen tracking and offline expense passed. Scripted tests on an Android 16 emulator cover the rest of the workflow.
+- **Not executed**: 60-minute and 2-hour tracking, driving, phone restart, battery saver, POD on the phone.
+- **Decision**: driver app ready for a supervised trial; **production NOT READY**.

@@ -6,7 +6,8 @@ The mobile app maintains a WAL-mode SQLite database (`webd3_driver_offline.db`) 
 
 | Table | Purpose | Retention & Cleanup |
 |---|---|---|
-| `cached_trips` | Latest server snapshot of the authenticated driver's trips for offline viewing | Wiped immediately on logout, session revocation, or user switch |
+| `cached_responses` | Last server answer per screen (trip, dashboard, expenses, profile) for offline reading, shown as a saved copy | Wiped on logout, session revocation, or user switch |
+| `upload_queue` | Photos waiting for upload, linked to a server record or to a waiting operation; files are in the app's own storage | Deleted after the server stored the photo; wiped on logout/account switch after confirmation |
 | `sync_queue` | Durable outbound queue with client-generated UUID (`client_operation_id`), `operation_type`, `trip_id`, `payload_json`, `status`, `retry_count`, `next_retry_at`, `last_error`, `device_timestamp` | Preserved across app restarts and session expiry (for the same driver); wiped on logout/account switch |
 | `gps_buffer` | Local queue of authorized active-trip GPS points (`client_event_id`, lat/lng, accuracy, speed, heading, `recorded_at`, `is_offline_buffered`) | Deleted only when the server has stored, already had, or explicitly rejected the point; unsent points survive session expiry for the same driver; wiped on logout/account switch |
 | `app_state` | Owner driver ID and the trip currently being tracked, so tracking survives Android recreating the app process | Tracked trip cleared when tracking stops; wiped on logout/account switch |

@@ -1,0 +1,91 @@
+# Android Device Test Report — Phase 9.3
+
+Tested 28 December 2026 against the isolated staging stack with fictional trips, customers and drivers. Results from a real phone and from an emulator are kept apart: an emulator shows how the app behaves, not how well GPS, the camera or the battery work.
+
+## Devices
+
+| | Real phone | Emulator |
+|---|---|---|
+| Model | Xiaomi 2201116PI | Android Studio Medium Phone |
+| Android | 13, MIUI V816 | 16 |
+| Connection | USB, `adb reverse` to staging | same |
+| Who tapped | The device owner. MIUI did not allow input over USB, and this was not bypassed | Scripted |
+
+Outages were real (cable unplugged) or simulated with [device-test-proxy.mjs](../scripts/device-test-proxy.mjs): connection refused, or the server completes the work and its answer is lost.
+
+## Real phone
+
+| Test | Result | Observed |
+|---|---|---|
+| Install over USB | PASS | The Phase 9.1 restriction is gone |
+| Cold start | PASS | 0.44–1.05 s over 6 starts, no crash or ANR |
+| Wrong sign-in | PASS | Refused without saying which part was wrong |
+| Sign-in by mobile number | PASS | No password or token in the device log |
+| Assigned trip and acceptance | PASS | Office notified; acceptance recorded once |
+| Location, "all the time" | PASS | First position on the server within 1 s |
+| Balanced accuracy | FAIL, fixed | 100 m. After asking for high accuracy: median 20 m, worst 83 m over 45 positions |
+| Tracking after an app update | FAIL, fixed | Claimed background sharing while the location service was gone |
+| Tracking notification | FAIL, fixed | Hidden on Android 13 because permission was never requested |
+| 42 minutes unplugged, screen locked, walking (16:59–17:41) | PASS | Service ran throughout. Route about 910 m out and back. Longest gap 5 min 4 s while walking |
+| Upload after that outage | PASS | All stored positions in one batch, none twice |
+| App swiped away | PASS | Tracking and its notification continue |
+| Notification swiped away | FAIL, fixed | Tracking continued unseen. The app now shows a notification again with the next position |
+| Expense with receipt photo, offline | PASS | ₹150 saved, survived closing the app, uploaded once with one clean-scanned photo and its original time |
+| App killed offline and reopened | PASS | Signed in, trip readable from the saved copy, marked as saved; tracking restarted |
+| "Last synced" while records waited | FAIL, fixed | Showed a time although nothing had been sent |
+| Battery | Observed | Android attributes about 2.4 mAh to the app for the walk; the phone went from 63% to 56% |
+| Memory | Observed | 84–123 MB (PSS) |
+
+## Emulator (Android 16)
+
+| Test | Result | Observed |
+|---|---|---|
+| Journey start with the answer lost | PASS | 1 event stored |
+| Two deliveries, signature and POD photo offline, app killed, first sync answer lost | PASS | 2 deliveries, 1 photo, original times kept |
+| Neither PTL customer sees the other | PASS | Checked after every stage |
+| Camera refused, then allowed | PASS | Clear message; gallery still usable |
+| Camera a second time | FAIL, fixed | Did nothing on Android 16 |
+| Location refused; location switched off and on | PASS | Never shown as active; recovers by itself |
+| Approximate changed to precise during a trip | FAIL, fixed | The running service kept approximate positions |
+| Journey before dispatch | PASS | Refused with the reason |
+| Loading confirmation, 19 of 20 and seal number | PASS | Recorded; office approval still required |
+| Fuel 33.33 L × ₹94.57 | PASS | ₹3,152.02 |
+| Three fast taps on an advance | PASS | 1 advance |
+| Incident report | PASS | Office record created |
+| Over-delivery, second delivery of a finished load | PASS | Refused |
+| Refused, failed, damaged, partial delivery | PASS | Remaining packages correct |
+| GIF, text renamed to JPG, 11 MB file | PASS | Refused |
+| Driver verifies own POD, opens staff expenses | PASS | 403 |
+| Office rejects a POD | PASS | Driver sees "Rejected" and the reason |
+| Trip completed by the office | PASS | Service and notification end |
+| Session revoked | PASS | Signed out; unsent records kept |
+| Another driver signs in while records wait | PASS | Warned; cancel keeps them, and the first driver could send them |
+| Account deactivated | PASS | Signed out at once, sign-in refused |
+| Tamil, and text at 150% | FAIL, fixed | English headings, status labels cut off, tab labels under the gesture bar |
+
+## Access limits (staging API)
+
+A driver gets 404 for another driver's trip and cannot write to it; 403 for trips, customers, ledger, invoices, quotations, drivers, users, audit and the driver administration; 401 after signing out. The trip sent to the phone holds no freight, cost, margin or tax fields.
+
+## Not executed
+
+| Test | Needs |
+|---|---|
+| 60-minute and 2-hour tracking; driving speed | The phone carried in a vehicle by a passenger |
+| Phone restart during a trip | The device owner |
+| Battery saver on; Autostart allowed or refused | The device owner. All results are with MIUI defaults |
+| Permission withdrawn, precise/approximate choice, completion and deactivation on the real phone | The device owner. Passed on the emulator |
+| POD photo, signature, gallery and incident photo on the real phone | The device owner. Only the receipt photo was taken there |
+| Fingerprint unlock | An enrolled finger |
+| Password recovery by email; activation with an emailed token | A mail server on staging |
+| Mobile data and Wi-Fi switching | An HTTPS staging address the phone can reach without USB |
+| Readability in sunlight; Tamil wording | A person; a native speaker |
+| Network and storage use over a full day | The long run |
+
+## Limits to know
+
+- An offline phone keeps recording after the office completes a trip, until it reconnects. The server then refuses those positions.
+- A parked phone with the app closed uploads waiting records with its next recorded position, or when the app is opened.
+- After a phone restart, tracking resumes at the latest when the app is opened.
+- The app has no alert for a newly assigned trip; the driver must open it.
+- Activation tokens are long. The office should send them in a form the driver can copy.
