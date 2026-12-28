@@ -84,6 +84,13 @@ Write-Host "[android-build] Running .\gradlew.bat $GradleTask --no-daemon ..."
 & .\gradlew.bat $GradleTask --no-daemon
 if ($LASTEXITCODE -ne 0) { throw "Gradle $GradleTask failed with exit code $LASTEXITCODE" }
 
+if ($GradleTask -eq 'bundleRelease') {
+  $bundle = Get-Item (Join-Path $androidDir 'app\build\outputs\bundle\release\app-release.aab')
+  $sha = (Get-FileHash -Path $bundle.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+  Write-Host "[android-build] SUCCESS: $($bundle.FullName) ($([Math]::Round($bundle.Length / 1MB, 2)) MB, sha256=$sha)"
+  return
+}
+
 $apkVariant = if ($GradleTask -eq 'assembleRelease') { 'release' } else { 'debug' }
 $apkDir = Join-Path $androidDir "app\build\outputs\apk\$apkVariant"
 $apks = Get-ChildItem -Path $apkDir -Filter '*.apk' -ErrorAction SilentlyContinue

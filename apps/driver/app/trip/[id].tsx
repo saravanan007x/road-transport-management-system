@@ -11,6 +11,9 @@ import { TrackingStatusView } from '../../src/components/TrackingStatusView';
 import { Card, Field, Notices, PrimaryButton, SafetyBanner, SavedCopyNotice, StatusPill } from '../../src/components/Ui';
 import { COLORS, SPACING } from '../../src/theme';
 
+const BEFORE_DISPATCH = ['PLANNED', 'VEHICLE_ALLOCATED', 'LOADING', 'READY_FOR_DISPATCH'];
+const ON_THE_ROAD = ['DISPATCHED', 'IN_TRANSIT', 'AT_STOP', 'OUT_FOR_DELIVERY', 'ON_HOLD'];
+
 export default function TripDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
@@ -23,6 +26,8 @@ export default function TripDetailScreen() {
 
   const trip = q.data;
   const isTrackingThis = tracking?.tripId === id;
+  const loading = BEFORE_DISPATCH.includes(trip?.status);
+  const onTheRoad = ON_THE_ROAD.includes(trip?.status);
   const accepted = trip?.acknowledgements?.[0]?.status === 'ACCEPTED';
   const needsRestart = tracking?.state === 'INTERRUPTED' && tracking.issue === 'SERVICE_STOPPED';
 
@@ -110,7 +115,7 @@ export default function TripDetailScreen() {
             </Card>
           ) : null}
 
-          {['DISPATCHED', 'IN_TRANSIT', 'AT_STOP', 'OUT_FOR_DELIVERY', 'ON_HOLD'].includes(trip.status) || isTrackingThis ? (
+          {onTheRoad || isTrackingThis ? (
             <Card>
               <Text style={styles.secTitle}>{t(language, 'gpsPermissionTitle')}</Text>
               <Text style={styles.meta}>{t(language, 'gpsPermissionBody')}</Text>
@@ -126,14 +131,14 @@ export default function TripDetailScreen() {
 
           <Card>
             <Text style={styles.secTitle}>{t(language, 'tripSteps')}</Text>
-            <Text style={styles.meta}>{t(language, 'dispatchGateNotice')}</Text>
-            <PrimaryButton label={t(language, 'arrivedPickup')} variant="secondary" onPress={() => sendEvent('ARRIVED_AT_PICKUP', trip.originAddress || trip.originCity)} disabled={busy} />
-            <PrimaryButton label={t(language, 'loadingConfirm')} variant="secondary" onPress={() => router.push(`/trip/loading?tripId=${trip.id}`)} />
-            <PrimaryButton label={t(language, 'startJourney')} onPress={() => sendEvent('JOURNEY_STARTED', `${trip.originCity} Departure`)} disabled={busy} />
-            <PrimaryButton label={t(language, 'arrivedDelivery')} variant="secondary" onPress={() => sendEvent('ARRIVED_AT_DELIVERY', trip.destinationAddress || trip.destinationCity)} disabled={busy} />
-            <PrimaryButton label={t(language, 'confirmDelivery')} onPress={() => router.push(`/trip/delivery?tripId=${trip.id}`)} />
-            <PrimaryButton label={t(language, 'capturePod')} variant="secondary" onPress={() => router.push(`/trip/pod?tripId=${trip.id}`)} />
-            <PrimaryButton label={t(language, 'requestCompletion')} variant="secondary" onPress={() => sendEvent('COMPLETION_REQUESTED', trip.destinationCity)} disabled={busy} />
+            {loading ? <Text style={styles.meta}>{t(language, 'dispatchGateNotice')}</Text> : null}
+            {loading ? <PrimaryButton label={t(language, 'arrivedPickup')} variant="secondary" onPress={() => sendEvent('ARRIVED_AT_PICKUP', trip.originAddress || trip.originCity)} disabled={busy} /> : null}
+            {loading ? <PrimaryButton label={t(language, 'loadingConfirm')} variant="secondary" onPress={() => router.push(`/trip/loading?tripId=${trip.id}`)} /> : null}
+            {onTheRoad ? <PrimaryButton label={t(language, 'startJourney')} onPress={() => sendEvent('JOURNEY_STARTED', `${trip.originCity} Departure`)} disabled={busy} /> : null}
+            {onTheRoad ? <PrimaryButton label={t(language, 'arrivedDelivery')} variant="secondary" onPress={() => sendEvent('ARRIVED_AT_DELIVERY', trip.destinationAddress || trip.destinationCity)} disabled={busy} /> : null}
+            {onTheRoad ? <PrimaryButton label={t(language, 'confirmDelivery')} onPress={() => router.push(`/trip/delivery?tripId=${trip.id}`)} /> : null}
+            {!loading ? <PrimaryButton label={t(language, 'capturePod')} variant="secondary" onPress={() => router.push(`/trip/pod?tripId=${trip.id}`)} /> : null}
+            {onTheRoad ? <PrimaryButton label={t(language, 'requestCompletion')} variant="secondary" onPress={() => sendEvent('COMPLETION_REQUESTED', trip.destinationCity)} disabled={busy} /> : null}
             <PrimaryButton label={t(language, 'reportIncident')} variant="danger" onPress={() => router.push(`/incident/new?tripId=${trip.id}`)} />
           </Card>
 
