@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useDriverStore } from '../src/store/useDriverStore';
 import { t } from '../src/i18n';
-import { countPendingQueueItems, listQueueOperations } from '../src/offline/database';
+import { countPendingQueueItems, listQueueOperations, removeQueueItem } from '../src/offline/database';
 import { runOfflineSync } from '../src/offline/syncEngine';
+import { listUploads, QueuedUpload, removeUpload, removeUploadsOf } from '../src/offline/uploads';
 import { QueuedOperation } from '../src/offline/syncUtils';
 import { Card, PrimaryButton, StatusPill } from '../src/components/Ui';
 import { COLORS, SPACING } from '../src/theme';
@@ -11,12 +12,14 @@ import { COLORS, SPACING } from '../src/theme';
 export default function SyncCenterScreen() {
   const { language, setSyncStatus } = useDriverStore();
   const [items, setItems] = useState<QueuedOperation[]>([]);
+  const [photos, setPhotos] = useState<QueuedUpload[]>([]);
   const [busy, setBusy] = useState(false);
   const [summary, setSummary] = useState('');
 
   async function load() {
     const ops = await listQueueOperations().catch(() => []);
     setItems(ops);
+    setPhotos(await listUploads().catch(() => []));
     setSyncStatus(await countPendingQueueItems().catch(() => 0));
   }
 
@@ -27,12 +30,20 @@ export default function SyncCenterScreen() {
     setSummary('');
     try {
       const res = await runOfflineSync(true);
-      setSummary(`Synced: ${res.applied} applied, ${res.gpsUploaded} GPS points, ${res.duplicates} duplicates, ${res.conflicts} conflicts, ${res.deferred} deferred.`);
+      setSummary(`Synced: ${res.applied} applied, ${res.gpsUploaded} GPS points, ${res.photosUploaded} photos, ${res.duplicates} duplicates, ${res.conflicts} conflicts, ${res.deferred} deferred.`);
       await load();
       setSyncStatus(await countPendingQueueItems().catch(() => 0), res.syncedAt);
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Refused records stay until the driver has read why and removes them. */
+  function confirmRemove(remove: () => Promise<void>) {
+    Alert.alert(t(language, 'removeRefusedTitle'), t(language, 'removeRefusedBody'), [
+      { text: t(language, 'cancel'), style: 'cancel' },
+      { text: t(language, 'removeRefused'), style: 'destructive', onPress: () => void remove().then(load) }
+    ]);
   }
 
   return (
@@ -47,7 +58,19 @@ export default function SyncCenterScreen() {
         <PrimaryButton label={busy ? 'Syncing…' : t(language, 'syncNowButton')} onPress={syncNow} disabled={busy} />
       </Card>
 
-      {items.length === 0 ? (
+      {photos.map(p => (
+        <Card key={p.id}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.opType}>{t(language, 'photoLabel')}: {p.documentType.replaceAll('_', ' ')}</Text>
+            <StatusPill status={p.status} />
+          </View>
+          <Text style={styles.meta}>Captured: {new Date(p.createdAt).toLocaleString('en-IN')} · Retries: {p.retryCount}</Text>
+          {p.lastError ? <Text style={styles.errText}>{p.lastError}</Text> : null}
+          {p.status === 'CONFLICT' ? <PrimaryButton label={t(language, 'removeRefused')} variant="secondary" onPress={() => confirmRemove(() => removeUpload(p.id))} /> : null}
+        </Card>
+      ))}
+
+      {items.length === 0 && photos.length === 0 ? (
         <Card><Text style={styles.meta}>{t(language, 'noPendingSync')}</Text></Card>
       ) : (
         items.map(op => (
@@ -59,6 +82,7 @@ export default function SyncCenterScreen() {
             <Text style={styles.meta}>ID: {op.clientOperationId.slice(0, 12)}… · Retries: {op.retryCount}</Text>
             <Text style={styles.meta}>Captured: {new Date(op.deviceTimestamp).toLocaleString('en-IN')}</Text>
             {op.lastError ? <Text style={styles.errText}>Error/Conflict: {op.lastError}</Text> : null}
+            {op.status === 'CONFLICT' ? <PrimaryButton label={t(language, 'removeRefused')} variant="secondary" onPress={() => confirmRemove(async () => { await removeUploadsOf(op.clientOperationId); await removeQueueItem(op.clientOperationId); })} /> : null}
           </Card>
         ))
       )}

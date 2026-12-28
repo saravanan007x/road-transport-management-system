@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
 import { useDriverStore } from '../../src/store/useDriverStore';
 import { t } from '../../src/i18n';
-import { ApiError, driverApi } from '../../src/services/apiClient';
-import { countPendingQueueItems, enqueueOfflineOperation } from '../../src/offline/database';
 import { getSinglePointIfPermitted } from '../../src/services/locationService';
-import { Card, Field, PrimaryButton, SafetyBanner, StatusPill } from '../../src/components/Ui';
+import { Card, Field, Notices, PrimaryButton, SafetyBanner, SavedCopyNotice, StatusPill } from '../../src/components/Ui';
+import { PhotoField } from '../../src/components/PhotoField';
+import { PickedPhoto } from '../../src/offline/uploads';
+import { useDriverQuery } from '../../src/services/useDriverQuery';
+import { useSubmission } from '../../src/services/useSubmission';
 import { COLORS, SPACING } from '../../src/theme';
 
 const CATS = ['VEHICLE_BREAKDOWN', 'DELAY', 'ACCIDENT', 'ROUTE_DISRUPTION', 'CARGO_SHORTAGE', 'CARGO_DAMAGE', 'CONSIGNEE_REFUSAL', 'DOCUMENT_DISCREPANCY', 'OTHER'] as const;
@@ -15,10 +16,11 @@ const SEVS = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const;
 
 export default function IncidentReportScreen() {
   const { tripId: paramTripId } = useLocalSearchParams<{ tripId?: string }>();
-  const { language, setSyncStatus } = useDriverStore();
+  const language = useDriverStore(s => s.language);
+  const { busy, msg, err, setErr, submit: send } = useSubmission();
 
-  const tripsQ = useQuery({ queryKey: ['driver-trips-all'], queryFn: () => driverApi<{ items: any[] }>('/driver/trips?bucket=all') });
-  const incQ = useQuery({ queryKey: ['driver-incidents'], queryFn: () => driverApi<{ items: any[] }>('/driver/incidents') });
+  const tripsQ = useDriverQuery<{ items: any[] }>('/driver/trips?bucket=all');
+  const incQ = useDriverQuery<{ items: any[] }>('/driver/incidents');
   const trips = tripsQ.data?.items || [];
 
   const [tripId, setTripId] = useState(paramTripId || '');
@@ -26,45 +28,37 @@ export default function IncidentReportScreen() {
   const [severity, setSeverity] = useState<typeof SEVS[number]>('HIGH');
   const [location, setLocation] = useState('');
   const [description, setDescription] = useState('');
-  const [msg, setMsg] = useState('');
-  const [err, setErr] = useState('');
+  const [photo, setPhoto] = useState<PickedPhoto | null>(null);
 
   useEffect(() => {
     getSinglePointIfPermitted().then(pt => {
-      if (pt && !location) setLocation(`GPS ${pt.latitude.toFixed(4)}, ${pt.longitude.toFixed(4)}`);
+      if (pt) setLocation(typed => typed || `GPS ${pt.latitude.toFixed(4)}, ${pt.longitude.toFixed(4)}`);
     }).catch(() => {});
   }, []);
 
   const effectiveTripId = tripId || trips[0]?.id || '';
 
   async function submit() {
-    if (!effectiveTripId || !location.trim() || !description.trim()) {
-      setErr('Trip, location, and incident description are required.');
-      return;
-    }
-    setErr('');
-    const payload = { tripId: effectiveTripId, category, severity, location: location.trim(), description: description.trim(), incidentAt: new Date().toISOString() };
-    try {
-      const row = await driverApi('/driver/incidents', { method: 'POST', body: JSON.stringify(payload) });
-      setMsg(`Incident ${row.incidentNumber} reported to transport office.`);
+    if (!effectiveTripId || !location.trim() || !description.trim()) return setErr(t(language, 'incidentRequired'));
+    const result = await send(() => ({
+      operationType: 'INCIDENT_REPORT',
+      tripId: effectiveTripId,
+      path: '/driver/incidents',
+      photo: photo ? { kind: 'incident', documentType: 'INCIDENT_EVIDENCE', file: photo } : null,
+      payload: { tripId: effectiveTripId, category, severity, location: location.trim(), description: description.trim(), incidentAt: new Date().toISOString() }
+    }), row => `Incident ${row.incidentNumber} reported to transport office.`);
+    if (result) {
       setDescription('');
+      setPhoto(null);
       void incQ.refetch();
-    } catch (e) {
-      if (e instanceof ApiError && e.isNetworkError) {
-        await enqueueOfflineOperation({ operationType: 'INCIDENT_REPORT', tripId: effectiveTripId, payload });
-        setSyncStatus(await countPendingQueueItems());
-        setMsg(t(language, 'offlineSavedNotice'));
-      } else {
-        setErr(e instanceof Error ? e.message : 'Incident submission failed');
-      }
     }
   }
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <SafetyBanner text={t(language, 'safetyBanner')} />
-      {msg ? <View style={styles.okBox}><Text style={styles.okText}>{msg}</Text></View> : null}
-      {err ? <View style={styles.errBox}><Text style={styles.errText}>{err}</Text></View> : null}
+      <Notices msg={msg} err={err} />
+      <SavedCopyNotice savedAt={tripsQ.savedAt} text={t(language, 'savedCopy')} />
 
       <Card>
         <Text style={styles.title}>{t(language, 'newIncident')}</Text>
@@ -82,7 +76,7 @@ export default function IncidentReportScreen() {
             </Pressable>
           ))}
         </View>
-        <View style={{ flexDirection: 'row', gap: 6, marginBottom: 10 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
           {SEVS.map(s => (
             <Pressable key={s} onPress={() => setSeverity(s)} style={[styles.chip, severity === s && styles.chipActive]}>
               <Text style={[styles.chipText, severity === s && styles.chipTextActive]}>{s}</Text>
@@ -91,7 +85,8 @@ export default function IncidentReportScreen() {
         </View>
         <Field label={t(language, 'locationLabel')} value={location} onChangeText={setLocation} />
         <Field label={t(language, 'descriptionLabel')} value={description} onChangeText={setDescription} multiline />
-        <PrimaryButton label={t(language, 'submitIncident')} variant="danger" onPress={submit} />
+        <PhotoField photo={photo} onChange={setPhoto} />
+        <PrimaryButton label={t(language, 'submitIncident')} variant="danger" onPress={submit} disabled={busy} />
       </Card>
 
       <Text style={styles.subhead}>{t(language, 'incidentsTitle')}</Text>
@@ -121,9 +116,5 @@ const styles = StyleSheet.create({
   chip: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.bg },
   chipActive: { backgroundColor: COLORS.navy, borderColor: COLORS.navy },
   chipText: { fontSize: 11, fontWeight: '700', color: COLORS.text },
-  chipTextActive: { color: '#FFFFFF' },
-  okBox: { backgroundColor: COLORS.successBg, padding: 10, borderRadius: 8, marginBottom: 10 },
-  okText: { color: COLORS.success, fontSize: 13, fontWeight: '600' },
-  errBox: { backgroundColor: COLORS.dangerBg, padding: 10, borderRadius: 8, marginBottom: 10 },
-  errText: { color: COLORS.danger, fontSize: 13, fontWeight: '600' }
+  chipTextActive: { color: '#FFFFFF' }
 });

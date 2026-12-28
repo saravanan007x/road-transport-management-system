@@ -25,7 +25,11 @@ const dt = z.string().datetime({ offset: true });
 const DUMMY_HASH = bcrypt.hashSync('driver-timing-equalization-2026!', 10);
 function parse<T extends z.ZodTypeAny>(schema: T, value: unknown): z.infer<T> {
   const res = schema.safeParse(value);
-  if (!res.success) throw new BadRequestException(res.error.flatten());
+  if (!res.success) {
+    // The driver sees this text on the phone, so name the field instead of answering only "Bad Request"
+    const message = res.error.issues.slice(0, 3).map(i => `${i.path.join('.') || 'request'}: ${i.message}`).join('; ');
+    throw new BadRequestException({ ...res.error.flatten(), message });
+  }
   return res.data;
 }
 
@@ -214,6 +218,17 @@ const incidentFollowUpSchema = z.object({
   note: text(1000)
 });
 
+/** Runs a create that has its own unique key, and returns the existing row when a repeated request was first. */
+async function createOnce<T>(create: () => Promise<T>, findExisting: () => Promise<T | null>): Promise<T> {
+  try {
+    return await create();
+  } catch (err) {
+    const existing = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002' ? await findExisting() : null;
+    if (existing) return existing;
+    throw err;
+  }
+}
+
 function isTransientDatabaseError(err: unknown): boolean {
   return err instanceof Prisma.PrismaClientInitializationError
     || err instanceof Prisma.PrismaClientUnknownRequestError
@@ -346,17 +361,24 @@ export class DriverAppService {
     const normalizedPhone = rawId.replace(/[\s-]/g, '');
     const attempt = await beginLoginAttempt(this.db, 'driver', normalizedEmail.replace(/[\s-]/g, ''), req, res);
 
-    const user = await this.db.user.findFirst({
+    // Phone numbers are not unique: relatives share phones and a driver may work for two companies
+    const candidates = await this.db.user.findMany({
       where: {
         driverId: { not: null },
         OR: [{ email: normalizedEmail }, { phone: normalizedPhone }]
       },
-      include: { company: true, driver: { include: { branch: true, vehicle: true } }, role: true }
+      include: { company: true, driver: { include: { branch: true, vehicle: true } }, role: true },
+      orderBy: { createdAt: 'desc' },
+      take: 10
     });
-
-    const hashToCompare = user?.passwordHash || DUMMY_HASH;
-    const matches = await bcrypt.compare(d.password, hashToCompare);
-    if (!user || !user.active || !user.driver || !user.driver.active || (user.company && !user.company.active) || !matches) {
+    if (!candidates.length) await bcrypt.compare(d.password, DUMMY_HASH);
+    const matching: typeof candidates = [];
+    for (const u of candidates) {
+      if (await bcrypt.compare(d.password, u.passwordHash) && u.active && u.driver?.active && (!u.company || u.company.active)) matching.push(u);
+    }
+    // Two accounts with the same phone and password cannot be told apart; the driver must use the email
+    const user = matching.length === 1 ? matching[0] : null;
+    if (!user?.driver) {
       attempt.failed();
       throw new UnauthorizedException('Invalid driver credentials');
     }
@@ -769,7 +791,7 @@ export class DriverAppService {
       if (existing) return existing;
     }
 
-    const row = await this.db.$transaction(async tx => {
+    const row = await createOnce(() => this.db.$transaction(async tx => {
       const created = await tx.tripAssignmentAcknowledgement.create({
         data: {
           companyId: actor.companyId,
@@ -785,7 +807,9 @@ export class DriverAppService {
         note: d.reason || `Driver ${d.status.toLowerCase()} trip assignment`
       });
       return created;
-    });
+    }), () => this.db.tripAssignmentAcknowledgement.findUnique({
+      where: { companyId_clientOperationId: { companyId: actor.companyId, clientOperationId: d.clientOperationId || '' } }
+    }));
 
     await this.notifyDispatchers(
       actor.companyId,
@@ -843,7 +867,7 @@ export class DriverAppService {
       if (dup) return dup;
     }
 
-    const ev = await this.db.$transaction(async tx => {
+    const ev = await createOnce(() => this.db.$transaction(async tx => {
       const created = await tx.trackingEvent.create({
         data: {
           companyId: actor.companyId,
@@ -865,12 +889,14 @@ export class DriverAppService {
         }
       });
 
-      const tripUpdate: Prisma.TripUpdateInput = {
+      // An event recorded offline can arrive after newer positions and must not move the live position back
+      const isNewest = !trip.lastReportedAt || reportedAt >= trip.lastReportedAt;
+      const tripUpdate: Prisma.TripUpdateInput = isNewest ? {
         lastReportedLocation: d.location,
         lastReportedAt: reportedAt,
         lastLocationSource: d.latitude != null ? 'DRIVER_APP_GPS' : 'DRIVER_UPDATE'
-      };
-      if (d.latitude != null && d.longitude != null) {
+      } : {};
+      if (isNewest && d.latitude != null && d.longitude != null) {
         tripUpdate.lastLatitude = String(d.latitude);
         tripUpdate.lastLongitude = String(d.longitude);
       }
@@ -894,7 +920,9 @@ export class DriverAppService {
         note: d.remarks || d.location
       });
       return created;
-    });
+    }), () => this.db.trackingEvent.findUnique({
+      where: { companyId_tripId_externalEventId: { companyId: actor.companyId, tripId: trip.id, externalEventId: d.clientOperationId || '' } }
+    }));
 
     if (d.eventType === 'DELAY_REPORTED' || d.eventType === 'COMPLETION_REQUESTED') {
       await this.notifyDispatchers(
@@ -1051,8 +1079,12 @@ export class DriverAppService {
   }
 
   private async submitLoadingAckInternal(actor: Actor & { driverId: string }, tripId: string, body: unknown) {
-    const trip = await this.requireAssignedTrip(actor, tripId);
     const d = parse(loadingAckSchema, body);
+    return runIdempotent(this.db, actor, `DRIVER_LOADING_ACK:${actor.driverId}`, d.clientOperationId, { tripId, ...d, deviceTimestamp: undefined }, claim => this.recordLoadingAck(actor, tripId, d, claim));
+  }
+
+  private async recordLoadingAck(actor: Actor & { driverId: string }, tripId: string, d: z.infer<typeof loadingAckSchema>, claim?: IdempotentClaim) {
+    const trip = await this.requireAssignedTrip(actor, tripId);
     if (!['PLANNED', 'VEHICLE_ALLOCATED', 'LOADING', 'READY_FOR_DISPATCH'].includes(trip.status)) {
       throw new BadRequestException(`Loading acknowledgement is not permitted in trip status ${trip.status}`);
     }
@@ -1060,11 +1092,13 @@ export class DriverAppService {
     const legs = await this.db.tripConsignment.findMany({ where: { tripId: trip.id, id: { in: legIds } } });
     if (legs.length !== legIds.length) throw new BadRequestException('One or more consignments do not belong to this assigned trip');
 
-    await this.db.$transaction(async tx => {
+    const result = { ok: true, tripId: trip.id, acknowledgedItems: d.items.length, officeDispatchApprovalRequired: true };
+    await inTransaction(this.db, claim, async tx => {
       await recordActivity(tx, actor, 'TRIP', trip.id, 'DRIVER_LOADING_ACK', {
         note: d.remarks || `Driver loading acknowledgement (${d.items.length} consignment(s))`,
         metadata: { sealNumber: d.sealNumber || null, items: d.items }
       });
+      return result;
     });
 
     await this.notifyDispatchers(
@@ -1077,7 +1111,7 @@ export class DriverAppService {
       trip.id,
       `DRV_LOAD:${d.clientOperationId || Date.now()}`
     );
-    return { ok: true, tripId: trip.id, acknowledgedItems: d.items.length, officeDispatchApprovalRequired: true };
+    return result;
   }
 
   async submitDelivery(req: Request, tripId: string, body: unknown) {
@@ -1190,7 +1224,13 @@ export class DriverAppService {
       throw new BadRequestException('kind (trip|delivery|expense|incident|driver) and recordId are required');
     }
     checkUuid(recordId);
+    // The phone repeats an upload when the answer was lost; the same id must not store the photo twice
+    return runIdempotent(this.db, actor, `DRIVER_UPLOAD:${actor.driverId}`, body.clientUploadId, { kind, recordId, docType, sha256: sha256Hex(file.buffer) },
+      claim => this.storeDriverDocument(req, actor, file, { kind, recordId, docType, category: body.category }, claim));
+  }
 
+  private async storeDriverDocument(req: Request, actor: Actor & { driverId: string }, file: Express.Multer.File, d: { kind: string; recordId: string; docType: string; category?: string }, claim?: IdempotentClaim) {
+    const { kind, recordId, docType } = d;
     // Strictly validate driver ownership of target record
     let branchId: string | null = null;
     let deliveryRow: { id: string; podStatus: string } | null = null;
@@ -1246,7 +1286,7 @@ export class DriverAppService {
       companyId: actor.companyId,
       branchId,
       type: docType,
-      category: body.category?.trim().slice(0, 60) || (kind === 'delivery' ? 'POD_SCAN' : 'DRIVER_MOBILE_UPLOAD'),
+      category: d.category?.trim().slice(0, 60) || (kind === 'delivery' ? 'POD_SCAN' : 'DRIVER_MOBILE_UPLOAD'),
       financialYear: fy,
       scanStatus: scan.status,
       quarantined,
@@ -1266,7 +1306,7 @@ export class DriverAppService {
     if (kind === 'expense') docData.expenseId = recordId;
     if (kind === 'incident') docData.incidentId = recordId;
 
-    const created = await this.db.$transaction(async tx => {
+    return inTransaction(this.db, claim, async tx => {
       const doc = await tx.document.create({ data: docData });
       // Transition POD to SUBMITTED or RESUBMITTED — NEVER auto-VERIFIED!
       if (deliveryRow && !quarantined) {
@@ -1276,20 +1316,18 @@ export class DriverAppService {
       await tx.documentAccessLog.create({
         data: { companyId: actor.companyId, documentId: doc.id, actorId: actor.id, actorName: actor.name, action: 'UPLOAD', ip: req.ip || null }
       });
-      return doc;
+      return {
+        id: doc.id,
+        type: doc.type,
+        originalName: doc.originalName,
+        fileSize: doc.fileSize,
+        scanStatus: doc.scanStatus,
+        quarantined: doc.quarantined,
+        quarantineReason: doc.quarantineReason,
+        verificationStatus: doc.verificationStatus,
+        uploadedAt: doc.uploadedAt
+      };
     });
-
-    return {
-      id: created.id,
-      type: created.type,
-      originalName: created.originalName,
-      fileSize: created.fileSize,
-      scanStatus: created.scanStatus,
-      quarantined: created.quarantined,
-      quarantineReason: created.quarantineReason,
-      verificationStatus: created.verificationStatus,
-      uploadedAt: created.uploadedAt
-    };
   }
 
   async downloadDocument(req: Request, docId: string, res: Response) {

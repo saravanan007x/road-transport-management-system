@@ -123,10 +123,18 @@ export async function getTrackingStatus(): Promise<TrackingStatus> {
   }, Date.now(), resolveMobileConfig().gpsIntervalMs);
 }
 
+const SINGLE_POINT_WAIT_MS = 8_000;
+
+/** Best effort: indoors a position may never come, and a missing one must not hold up what the driver is reporting. */
 export async function getSinglePointIfPermitted(): Promise<{ latitude: number; longitude: number; accuracyMeters: number | null } | null> {
   const perm = await Location.getForegroundPermissionsAsync();
   if (perm.status !== 'granted') return null;
-  const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const pos = await Promise.race([
+    Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null),
+    new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), SINGLE_POINT_WAIT_MS); })
+  ]);
+  clearTimeout(timer);
   if (!pos) return null;
   return { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracyMeters: pos.coords.accuracy ?? null };
 }

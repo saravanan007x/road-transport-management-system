@@ -9,6 +9,8 @@ import { PrimaryButton } from './Ui';
 export function TrackingStatusView() {
   const { language, tracking } = useDriverStore();
   if (!tracking) return null;
+  // Phone makers such as Xiaomi stop background apps unless the driver exempts them
+  const openBatterySettings = () => void Linking.sendIntent('android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS').catch(() => Linking.openSettings());
   const { state, issue, permission, stopReason, lastFixAt, pendingPoints } = tracking;
   const active = state === 'ACTIVE_BACKGROUND' || state === 'ACTIVE_FOREGROUND';
   const stopped = state === 'STOPPED';
@@ -26,6 +28,12 @@ export function TrackingStatusView() {
       {lines.map(line => <Text key={line} style={styles.line}>{line}</Text>)}
       {permission !== 'BACKGROUND' || issue === 'APPROXIMATE_ONLY' ? (
         <PrimaryButton label={t(language, 'gpsOpenSettings')} variant="secondary" onPress={() => void Linking.openSettings()} />
+      ) : null}
+      {tracking.tripId ? (
+        <>
+          <Text style={styles.line}>{t(language, 'gpsBatteryHint')}</Text>
+          <PrimaryButton label={t(language, 'gpsBatterySettings')} variant="secondary" onPress={openBatterySettings} />
+        </>
       ) : null}
     </View>
   );

@@ -16,9 +16,9 @@ export function Card({ children, style }: { children: React.ReactNode; style?: a
 
 export function StatusPill({ status }: { status: string }) {
   const s = (status || '').toUpperCase();
-  const isGood = ['COMPLETED', 'DELIVERED', 'APPROVED', 'VERIFIED', 'DISBURSED', 'SETTLED', 'ACCEPTED', 'APPLIED', 'CLEAN'].includes(s);
-  const isWarn = ['PENDING', 'PENDING_UPLOAD', 'PENDING_VERIFICATION', 'SUBMITTED', 'REQUESTED', 'PARTIAL', 'LOADING', 'ON_HOLD', 'CONFLICT'].includes(s);
-  const isBad = ['REJECTED', 'CANCELLED', 'FAILED', 'REFUSED', 'INFECTED', 'QUARANTINED', 'CRITICAL'].includes(s);
+  const isGood = ['COMPLETED', 'DELIVERED', 'APPROVED', 'VERIFIED', 'DISBURSED', 'SETTLED', 'ACCEPTED', 'APPLIED', 'SYNCED', 'CLEAN'].includes(s);
+  const isWarn = ['PENDING', 'PENDING_UPLOAD', 'PENDING_VERIFICATION', 'SUBMITTED', 'REQUESTED', 'PARTIAL', 'LOADING', 'ON_HOLD', 'WAITING_TO_SYNC'].includes(s);
+  const isBad = ['REJECTED', 'CANCELLED', 'FAILED', 'REFUSED', 'INFECTED', 'QUARANTINED', 'CRITICAL', 'CONFLICT'].includes(s);
   const bg = isGood ? COLORS.successBg : isBad ? COLORS.dangerBg : isWarn ? COLORS.warningBg : COLORS.infoBg;
   const fg = isGood ? COLORS.success : isBad ? COLORS.danger : isWarn ? COLORS.warning : COLORS.navy;
   return (
@@ -26,6 +26,22 @@ export function StatusPill({ status }: { status: string }) {
       <Text style={[styles.pillText, { color: fg }]}>{s.replaceAll('_', ' ')}</Text>
     </View>
   );
+}
+
+/** The result of the last action, read aloud by screen readers. */
+export function Notices({ msg, err }: { msg?: string; err?: string }) {
+  return (
+    <>
+      {msg ? <View style={[styles.notice, { backgroundColor: COLORS.successBg }]} accessibilityLiveRegion="polite"><Text style={[styles.noticeText, { color: COLORS.success }]}>{msg}</Text></View> : null}
+      {err ? <View style={[styles.notice, { backgroundColor: COLORS.dangerBg }]} accessibilityLiveRegion="assertive"><Text style={[styles.noticeText, { color: COLORS.danger }]}>{err}</Text></View> : null}
+    </>
+  );
+}
+
+/** Never show saved information as if it were current. */
+export function SavedCopyNotice({ savedAt, text }: { savedAt: number | null; text: string }) {
+  if (!savedAt) return null;
+  return <View style={[styles.notice, { backgroundColor: COLORS.warningBg }]}><Text style={[styles.noticeText, { color: COLORS.warning }]}>{text} {new Date(savedAt).toLocaleString('en-IN')}</Text></View>;
 }
 
 export function PrimaryButton({ label, onPress, disabled, variant = 'primary' }: { label: string; onPress: () => void; disabled?: boolean; variant?: 'primary' | 'secondary' | 'danger' }) {
@@ -37,6 +53,7 @@ export function PrimaryButton({ label, onPress, disabled, variant = 'primary' }:
       disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled: Boolean(disabled) }}
       style={({ pressed }) => [
         styles.button,
         { backgroundColor: bg, borderWidth: variant === 'secondary' ? 1 : 0, borderColor: COLORS.border, opacity: disabled ? 0.5 : pressed ? 0.85 : 1 }
@@ -51,7 +68,7 @@ export function Field({ label, ...props }: { label: string } & TextInputProps) {
   return (
     <View style={styles.fieldWrap}>
       <Text style={styles.fieldLabel}>{label}</Text>
-      <TextInput placeholderTextColor={COLORS.textLight} style={styles.input} {...props} />
+      <TextInput accessibilityLabel={label} placeholderTextColor={COLORS.textLight} style={styles.input} {...props} />
     </View>
   );
 }
@@ -84,7 +101,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md,
     marginVertical: 4
   },
-  buttonText: { fontSize: 15, fontWeight: '700' },
+  buttonText: { fontSize: 15, fontWeight: '700', textAlign: 'center', paddingVertical: 6 },
+  notice: { padding: 10, borderRadius: 8, marginBottom: 10 },
+  noticeText: { fontSize: 13, fontWeight: '600' },
   fieldWrap: { marginBottom: SPACING.md },
   fieldLabel: { fontSize: 13, fontWeight: '600', color: COLORS.text, marginBottom: 6 },
   input: {

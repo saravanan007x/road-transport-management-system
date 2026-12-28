@@ -33,10 +33,13 @@ export async function getBiometricPreference(): Promise<boolean> {
   return (await SecureStore.getItemAsync(KEY_BIOMETRIC)) === '1';
 }
 
+export async function biometricsAvailable(): Promise<boolean> {
+  return await LocalAuthentication.hasHardwareAsync() && await LocalAuthentication.isEnrolledAsync();
+}
+
+/** False also when biometrics were removed from the phone since the lock was enabled: the driver then signs in again. */
 export async function promptBiometricUnlock(): Promise<boolean> {
-  const hasHardware = await LocalAuthentication.hasHardwareAsync();
-  const enrolled = await LocalAuthentication.isEnrolledAsync();
-  if (!hasHardware || !enrolled) return true;
+  if (!(await biometricsAvailable())) return false;
   const res = await LocalAuthentication.authenticateAsync({
     promptMessage: 'Unlock Web D3 Driver',
     fallbackLabel: 'Use Device PIN'

@@ -25,6 +25,10 @@ const config: ExpoConfig = {
   android: {
     package: androidPackage,
     versionCode: 1,
+    // Trip records and the sign-in token must not be copied to a cloud backup or another phone
+    allowBackup: false,
+    // Added by libraries; the app neither records sound nor draws over other apps
+    blockedPermissions: ['android.permission.RECORD_AUDIO', ...(isProd || isStaging ? ['android.permission.SYSTEM_ALERT_WINDOW'] : [])],
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
       backgroundColor: '#0B1F3A'

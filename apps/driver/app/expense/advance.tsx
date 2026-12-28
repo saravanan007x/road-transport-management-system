@@ -1,54 +1,45 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
 import { useDriverStore } from '../../src/store/useDriverStore';
 import { t } from '../../src/i18n';
-import { ApiError, driverApi } from '../../src/services/apiClient';
-import { countPendingQueueItems, enqueueOfflineOperation } from '../../src/offline/database';
-import { Card, Field, PrimaryButton } from '../../src/components/Ui';
+import { Card, Field, Notices, PrimaryButton, SavedCopyNotice } from '../../src/components/Ui';
+import { useDriverQuery } from '../../src/services/useDriverQuery';
+import { useSubmission } from '../../src/services/useSubmission';
 import { COLORS, SPACING } from '../../src/theme';
 
 const METHODS = ['UPI', 'CASH', 'BANK_TRANSFER', 'FUEL_CARD'] as const;
 
 export default function RequestAdvanceScreen() {
   const router = useRouter();
-  const { language, setSyncStatus } = useDriverStore();
-  const tripsQ = useQuery({ queryKey: ['driver-trips-all'], queryFn: () => driverApi<{ items: any[] }>('/driver/trips?bucket=all') });
+  const language = useDriverStore(s => s.language);
+  const { busy, msg, err, setErr, submit: send } = useSubmission();
+  const tripsQ = useDriverQuery<{ items: any[] }>('/driver/trips?bucket=all');
   const trips = tripsQ.data?.items || [];
 
   const [tripId, setTripId] = useState('');
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<typeof METHODS[number]>('UPI');
   const [notes, setNotes] = useState('');
-  const [msg, setMsg] = useState('');
-  const [err, setErr] = useState('');
 
   const effectiveTripId = tripId || trips[0]?.id || '';
 
   async function submit() {
-    if (!effectiveTripId || !amount) { setErr('Select a trip and enter requested amount.'); return; }
-    setErr('');
-    const payload = { tripId: effectiveTripId, requestedAmount: amount, paymentMethod: method, notes: notes.trim() || undefined };
-    try {
-      const row = await driverApi('/driver/advances/request', { method: 'POST', body: JSON.stringify(payload) });
-      setMsg(`Advance request ${row.advanceNumber} submitted (Pending finance approval — no automatic payout).`);
-      setTimeout(() => router.back(), 1000);
-    } catch (e) {
-      if (e instanceof ApiError && e.isNetworkError) {
-        await enqueueOfflineOperation({ operationType: 'ADVANCE_REQUEST', tripId: effectiveTripId, payload });
-        setSyncStatus(await countPendingQueueItems());
-        setMsg(t(language, 'offlineSavedNotice'));
-      } else {
-        setErr(e instanceof Error ? e.message : 'Request failed');
-      }
-    }
+    if (!effectiveTripId) return setErr(t(language, 'tripRequired'));
+    if (!/^\d+(\.\d{1,2})?$/.test(amount.trim()) || !(Number(amount) > 0)) return setErr(t(language, 'amountRequired'));
+    const result = await send(() => ({
+      operationType: 'ADVANCE_REQUEST',
+      tripId: effectiveTripId,
+      path: '/driver/advances/request',
+      payload: { tripId: effectiveTripId, requestedAmount: amount.trim(), paymentMethod: method, notes: notes.trim() || undefined }
+    }), row => `Advance request ${row.advanceNumber} submitted (Pending finance approval — no automatic payout).`);
+    if (result) setTimeout(() => router.back(), 1200);
   }
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      {msg ? <View style={styles.okBox}><Text style={styles.okText}>{msg}</Text></View> : null}
-      {err ? <View style={styles.errBox}><Text style={styles.errText}>{err}</Text></View> : null}
+      <Notices msg={msg} err={err} />
+      <SavedCopyNotice savedAt={tripsQ.savedAt} text={t(language, 'savedCopy')} />
       <Card>
         <Text style={styles.title}>{t(language, 'requestAdvanceTitle')}</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
@@ -67,7 +58,7 @@ export default function RequestAdvanceScreen() {
           ))}
         </View>
         <Field label={t(language, 'notesLabel')} value={notes} onChangeText={setNotes} multiline />
-        <PrimaryButton label={t(language, 'requestAdvanceButton')} onPress={submit} />
+        <PrimaryButton label={t(language, 'requestAdvanceButton')} onPress={submit} disabled={busy} />
       </Card>
     </ScrollView>
   );
@@ -80,9 +71,5 @@ const styles = StyleSheet.create({
   chip: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.bg },
   chipActive: { backgroundColor: COLORS.navy, borderColor: COLORS.navy },
   chipText: { fontSize: 12, fontWeight: '700', color: COLORS.text },
-  chipTextActive: { color: '#FFFFFF' },
-  okBox: { backgroundColor: COLORS.successBg, padding: 10, borderRadius: 8, marginBottom: 10 },
-  okText: { color: COLORS.success, fontSize: 13, fontWeight: '600' },
-  errBox: { backgroundColor: COLORS.dangerBg, padding: 10, borderRadius: 8, marginBottom: 10 },
-  errText: { color: COLORS.danger, fontSize: 13, fontWeight: '600' }
+  chipTextActive: { color: '#FFFFFF' }
 });

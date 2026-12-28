@@ -9,6 +9,31 @@ export class ApiError extends Error {
   ) {
     super(message);
   }
+
+  /** The server has not given a final answer, so the same request may be sent again later. */
+  get retryable(): boolean {
+    return this.isNetworkError || this.status >= 500 || [401, 408, 429].includes(this.status);
+  }
+}
+
+const REQUEST_TIMEOUT_MS = 30_000;
+const UPLOAD_TIMEOUT_MS = 120_000;
+
+/** React Native never gives up on a silent connection by itself, which would leave the driver waiting for ever. */
+async function send(url: string, options: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<{ status: number; ok: boolean; body: any }> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: abort.signal });
+    const text = await res.text();
+    let body: any = null;
+    try { body = JSON.parse(text); } catch { /* not JSON */ }
+    return { status: res.status, ok: res.ok, body };
+  } catch {
+    throw new ApiError(0, 'Network unavailable. Action can be queued offline.', true);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 type SessionExpiredListener = () => void;
@@ -24,18 +49,15 @@ async function tryRefreshToken(baseUrl: string, currentToken: string): Promise<s
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
       try {
-        const res = await fetch(`${baseUrl}/driver/auth/refresh`, {
+        const res = await send(`${baseUrl}/driver/auth/refresh`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${currentToken}`, 'Content-Type': 'application/json' }
-        }).catch(() => {
-          throw new ApiError(0, 'Network unavailable. Action can be queued offline.', true);
         });
         if (res.status === 401 || res.status === 403) return null;
         if (!res.ok) throw new ApiError(res.status, `Session refresh failed (${res.status})`);
-        const data = await res.json().catch(() => null);
-        if (data?.accessToken && data?.expiresAt) {
-          await saveAuthToken(data.accessToken, data.expiresAt);
-          return data.accessToken as string;
+        if (res.body?.accessToken && res.body?.expiresAt) {
+          await saveAuthToken(res.body.accessToken, res.body.expiresAt);
+          return res.body.accessToken as string;
         }
         throw new ApiError(0, 'Session refresh returned an unreadable response.', true);
       } finally {
@@ -44,6 +66,15 @@ async function tryRefreshToken(baseUrl: string, currentToken: string): Promise<s
     })();
   }
   return refreshInFlight;
+}
+
+const RENEW_BEFORE_MS = 3 * 86400_000;
+
+/** The server cannot renew a session that has already expired, so renew it a few days early while the app is in use. */
+export async function renewSessionIfExpiring(now = Date.now()): Promise<void> {
+  const { token, expiresAt } = await loadAuthToken();
+  const left = Date.parse(expiresAt || '') - now;
+  if (token && left > 0 && left < RENEW_BEFORE_MS) await tryRefreshToken(resolveMobileConfig().apiBaseUrl, token).catch(() => null);
 }
 
 export async function driverApi<T = any>(path: string, options: RequestInit = {}, authRequired = true): Promise<T> {
@@ -61,14 +92,15 @@ export async function driverApi<T = any>(path: string, options: RequestInit = {}
       ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
       ...((options.headers as Record<string, string>) || {})
     };
-    try {
-      return await fetch(`${apiBaseUrl}${path}`, { ...options, headers });
-    } catch {
-      throw new ApiError(0, 'Network unavailable. Action can be queued offline.', true);
-    }
+    return send(`${apiBaseUrl}${path}`, { ...options, headers }, isForm ? UPLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
   };
 
   let res = await doFetch(token);
+  if (res.status === 401 && authRequired && token && !path.startsWith('/driver/auth/')) {
+    // Another request may have renewed the session while this one was on its way
+    const current = (await loadAuthToken()).token;
+    if (current && current !== token) res = await doFetch(token = current);
+  }
   if (res.status === 401 && authRequired && token && !path.startsWith('/driver/auth/')) {
     const rotated = await tryRefreshToken(apiBaseUrl, token);
     if (rotated) {
@@ -80,7 +112,7 @@ export async function driverApi<T = any>(path: string, options: RequestInit = {}
     }
   }
 
-  const body = await res.json().catch(() => null);
+  const { body } = res;
   if (!res.ok) {
     const msg = typeof body?.message === 'string'
       ? body.message
@@ -99,11 +131,13 @@ export async function uploadDriverDocument(params: {
   uri: string;
   fileName: string;
   mimeType: string;
+  clientUploadId: string;
 }) {
   const fd = new FormData();
   fd.append('kind', params.kind);
   fd.append('recordId', params.recordId);
   fd.append('type', params.type);
+  fd.append('clientUploadId', params.clientUploadId);
   fd.append('file', { uri: params.uri, name: params.fileName, type: params.mimeType } as any);
-  return driverApi('/driver/documents', { method: 'POST', body: fd });
+  return driverApi<{ id: string; scanStatus: string; quarantined: boolean; quarantineReason: string | null }>('/driver/documents', { method: 'POST', body: fd });
 }

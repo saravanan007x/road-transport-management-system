@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 const device = vi.hoisted(() => ({
   sqlite: null as any,
   secure: new Map<string, string>(),
+  files: new Map<string, number>(),
   updatesRunning: false,
   foreground: 'granted',
   background: 'granted',
@@ -27,6 +28,13 @@ vi.mock('expo-secure-store', () => ({
   setItemAsync: async (k: string, v: string) => { device.secure.set(k, v); },
   getItemAsync: async (k: string) => device.secure.get(k) ?? null,
   deleteItemAsync: async (k: string) => { device.secure.delete(k); }
+}));
+vi.mock('expo-file-system', () => ({
+  documentDirectory: 'file:///app/',
+  getInfoAsync: async (uri: string) => ({ exists: device.files.has(uri), size: device.files.get(uri) }),
+  makeDirectoryAsync: async () => {},
+  copyAsync: async ({ from, to }: { from: string; to: string }) => { device.files.set(to, device.files.get(from)!); },
+  deleteAsync: async (uri: string) => { for (const f of [...device.files.keys()]) if (f.startsWith(uri)) device.files.delete(f); }
 }));
 vi.mock('expo-local-authentication', () => ({}));
 vi.mock('expo-task-manager', () => ({ defineTask: (_name: string, fn: any) => { device.task = fn; } }));
@@ -65,7 +73,10 @@ async function launch() {
     session: await import('./services/driverSession'),
     store: (await import('./store/useDriverStore')).useDriverStore,
     api: await import('./services/apiClient'),
-    resume: await import('./services/resumeDeviceWork')
+    resume: await import('./services/resumeDeviceWork'),
+    submit: (await import('./offline/submit')).submitOperation,
+    uploads: await import('./offline/uploads'),
+    query: await import('./services/useDriverQuery')
   };
 }
 type App = Awaited<ReturnType<typeof launch>>;
@@ -91,6 +102,7 @@ beforeEach(() => {
   Object.assign(device, { foreground: 'granted', background: 'granted', accuracy: 'fine', servicesOn: true, startFails: false });
   device.sqlite = new DatabaseSync(':memory:');
   device.secure.clear();
+  device.files.clear();
   device.updatesRunning = false;
   device.task = null;
   signIn();
@@ -380,5 +392,156 @@ describe('tracking ends with its authorization', () => {
     expect(device.updatesRunning).toBe(false);
     await deliver(fix());
     expect(await app.db.countPendingQueueItems()).toBe(0);
+  });
+});
+
+describe('Phase 9.3: records survive the road', () => {
+  const expense = (extra: object = {}) => ({ operationType: 'EXPENSE_SUBMIT' as const, tripId: TRIP, path: '/driver/expenses', payload: { tripId: TRIP, totalAmount: '100.00' }, ...extra });
+  const photo = { uri: 'file:///cache/p.jpg', fileName: 'p.jpg', mimeType: 'image/jpeg' };
+  /** Behaves like the API: work is done once per operation id, whichever route it arrives by. */
+  function office() {
+    const applied = new Map<string, string>();
+    const photos = new Map<string, string>();
+    const state = { mode: 'ok' as 'ok' | 'offline' | 'lose-answers', refuse: 0, calls: [] as string[], applied, photos };
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      if (state.mode === 'offline') throw new TypeError('offline');
+      const path = url.split('/api')[1];
+      state.calls.push(path);
+      const apply = (id: string) => { if (!applied.has(id)) applied.set(id, `row-${applied.size + 1}`); return applied.get(id)!; };
+      let answer: Response;
+      if (init.body instanceof FormData) {
+        const fd = init.body;
+        photos.set(String(fd.get('clientUploadId')), String(fd.get('recordId')));
+        answer = reply(201, { id: 'doc', scanStatus: 'CLEAN', quarantined: false });
+      } else {
+        const body = JSON.parse(String(init.body || '{}'));
+        if (state.refuse) answer = reply(state.refuse, { message: 'No' });
+        else if (path === '/driver/sync/batch') answer = reply(201, { results: body.operations.map((o: any) => ({ clientOperationId: o.clientOperationId, status: applied.has(o.clientOperationId) ? 'DUPLICATE' : 'APPLIED', entityId: apply(o.clientOperationId) })) });
+        else if (body.clientOperationId) answer = reply(201, { id: apply(body.clientOperationId) });
+        else answer = reply(200, {});
+      }
+      if (state.mode === 'lose-answers') throw new TypeError('connection reset');
+      return answer;
+    });
+    return state;
+  }
+
+  it('creates one record when the answer to the first attempt is lost', async () => {
+    const app = await launch();
+    const o = office();
+    o.mode = 'lose-answers';
+    expect(await app.submit(expense())).toMatchObject({ sent: false });
+    expect(await app.db.countPendingQueueItems()).toBe(1);
+    o.mode = 'ok';
+    expect(await app.sync.runOfflineSync(true)).toMatchObject({ duplicates: 1, deferred: 0 });
+    expect(o.applied.size).toBe(1);
+    expect(await app.db.countPendingQueueItems()).toBe(0);
+  });
+
+  it.each([401, 408, 429, 500, 503])('keeps a record when the server answers %i', async status => {
+    const app = await launch();
+    const o = office();
+    o.refuse = status;
+    expect(await app.submit(expense())).toMatchObject({ sent: false });
+    expect(await app.db.countPendingQueueItems()).toBe(1);
+  });
+
+  it('shows a refusal on the form and leaves nothing queued', async () => {
+    const app = await launch();
+    device.files.set(photo.uri, 5);
+    office().refuse = 400;
+    await expect(app.submit(expense({ photo: { kind: 'expense', documentType: 'EXPENSE_RECEIPT', file: photo } }))).rejects.toThrow('No');
+    expect(await app.db.countUndeliveredItems()).toBe(0);
+  });
+
+  it('sends earlier offline records before a new one', async () => {
+    const app = await launch();
+    const o = office();
+    o.mode = 'offline';
+    await app.submit({ operationType: 'TRIP_EVENT', tripId: TRIP, path: '/driver/trips/trip-1/events', payload: { eventType: 'JOURNEY_STARTED' } });
+    o.mode = 'ok';
+    expect(await app.submit({ operationType: 'TRIP_EVENT', tripId: TRIP, path: '/driver/trips/trip-1/events', payload: { eventType: 'ARRIVED_AT_DELIVERY' } })).toMatchObject({ sent: true });
+    expect(o.calls).toEqual(['/driver/sync/batch', '/driver/trips/trip-1/events']);
+  });
+
+  it('uploads a POD taken offline to the delivery that was also recorded offline, after a restart', async () => {
+    let app = await launch();
+    const o = office();
+    o.mode = 'offline';
+    device.files.set(photo.uri, 5);
+    const r = await app.submit({ operationType: 'DELIVERY_SUBMIT', tripId: TRIP, path: '/driver/trips/trip-1/deliveries', payload: { recipientName: 'Demo' } });
+    if (r.sent) throw new Error('should be queued');
+    await app.uploads.queueUpload({ kind: 'delivery', documentType: 'SIGNED_LR_POD', photo, parentOperationId: r.operationId });
+    device.files.delete(photo.uri); // Android clears the camera cache
+    app = await launch();
+    expect(await app.db.countPendingQueueItems()).toBe(2);
+    o.mode = 'ok';
+    expect(await app.sync.runOfflineSync(true)).toMatchObject({ applied: 1, photosUploaded: 1, deferred: 0 });
+    expect([...o.photos.values()]).toEqual(['row-1']);
+    expect(device.files.size).toBe(0);
+  });
+
+  it('repeats an interrupted photo upload with the same id', async () => {
+    const app = await launch();
+    const o = office();
+    device.files.set(photo.uri, 5);
+    await app.uploads.queueUpload({ kind: 'delivery', documentType: 'SIGNED_LR_POD', photo, recordId: 'd1' });
+    o.mode = 'lose-answers';
+    expect((await app.uploads.flushUploads(true)).deferred).toBe(1);
+    o.mode = 'ok';
+    expect((await app.uploads.flushUploads(true)).uploaded).toBe(1);
+    expect(o.photos.size).toBe(1);
+  });
+
+  it('refuses a photo above 10 MB without losing the form', async () => {
+    const app = await launch();
+    office();
+    device.files.set(photo.uri, 11 * 1024 * 1024);
+    await expect(app.submit(expense({ photo: { kind: 'expense', documentType: 'EXPENSE_RECEIPT', file: photo } }))).rejects.toThrow('10 MB');
+    expect(await app.db.countUndeliveredItems()).toBe(0);
+  });
+
+  it('counts refused records as undelivered, and reports them before another driver signs in', async () => {
+    const app = await launch();
+    await app.session.prepareDeviceForDriver('driver-a');
+    const id = await app.db.enqueueOfflineOperation({ operationType: 'EXPENSE_SUBMIT', payload: {} });
+    await app.db.updateQueueItemStatus(id, 'CONFLICT', { lastError: 'Trip closed' });
+    expect(await app.db.countPendingQueueItems()).toBe(0);
+    expect(await app.session.countOtherDriversUnsent('driver-a')).toBe(0);
+    expect(await app.session.countOtherDriversUnsent('driver-b')).toBe(1);
+  });
+
+  it('shows the saved copy without a connection, but not when the server refuses', async () => {
+    const app = await launch();
+    server(() => reply(200, { name: 'trip' }));
+    expect(await app.query.loadWithSavedCopy('/x')).toEqual({ data: { name: 'trip' }, savedAt: null });
+    offline();
+    expect(await app.query.loadWithSavedCopy('/x')).toMatchObject({ data: { name: 'trip' }, savedAt: expect.any(Number) });
+    server(() => reply(404, { message: 'Gone' }));
+    await expect(app.query.loadWithSavedCopy('/x')).rejects.toThrow('Gone');
+    await app.session.prepareDeviceForDriver('someone-else');
+    offline();
+    await expect(app.query.loadWithSavedCopy('/x')).rejects.toThrow();
+  });
+
+  it('gives up on a server that accepts the connection but never answers', async () => {
+    const app = await launch();
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('fetch', (_url: string, init: RequestInit) => new Promise((_ok, fail) => init.signal!.addEventListener('abort', () => fail(new Error('aborted')))));
+      const call = expect(app.api.driverApi('/x')).rejects.toMatchObject({ isNetworkError: true });
+      await vi.advanceTimersByTimeAsync(31_000);
+      await call;
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('renews a session only when it is about to expire', async () => {
+    const app = await launch();
+    const calls = server(() => reply(200, { accessToken: 'token-2', expiresAt: new Date(Date.now() + 14 * 86400_000).toISOString() }));
+    device.secure.set('webd3_driver_token_expires', new Date(Date.now() + 86400_000).toISOString());
+    await app.api.renewSessionIfExpiring();
+    await app.api.renewSessionIfExpiring();
+    expect(calls).toHaveBeenCalledTimes(1);
+    expect(device.secure.get('webd3_driver_access_token')).toBe('token-2');
   });
 });

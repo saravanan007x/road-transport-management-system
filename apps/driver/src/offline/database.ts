@@ -1,19 +1,36 @@
+import * as FileSystem from 'expo-file-system';
 import * as SQLite from 'expo-sqlite';
 import { QueuedOperation, SyncItemStatus, SyncOperationType, createClientUuid } from './syncUtils';
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
 export const GPS_BATCH_LIMIT = 100;
+export const UPLOAD_DIR = `${FileSystem.documentDirectory}uploads/`;
 
 async function openOfflineDb(): Promise<SQLite.SQLiteDatabase> {
   const db = await SQLite.openDatabaseAsync('webd3_driver_offline.db');
   await db.execAsync(`
       PRAGMA journal_mode = WAL;
-      CREATE TABLE IF NOT EXISTS cached_trips (
-        trip_id TEXT PRIMARY KEY NOT NULL,
-        driver_id TEXT NOT NULL,
+      DROP TABLE IF EXISTS cached_trips;
+      CREATE TABLE IF NOT EXISTS cached_responses (
+        path TEXT PRIMARY KEY NOT NULL,
         payload_json TEXT NOT NULL,
         updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS upload_queue (
+        client_upload_id TEXT PRIMARY KEY NOT NULL,
+        kind TEXT NOT NULL,
+        record_id TEXT,
+        parent_operation_id TEXT,
+        document_type TEXT NOT NULL,
+        file_uri TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PENDING',
+        retry_count INTEGER NOT NULL DEFAULT 0,
+        next_retry_at INTEGER,
+        last_error TEXT,
+        created_at INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS sync_queue (
         client_operation_id TEXT PRIMARY KEY NOT NULL,
@@ -44,6 +61,8 @@ async function openOfflineDb(): Promise<SQLite.SQLiteDatabase> {
         value TEXT NOT NULL
       );
     `);
+  // Added in Phase 9.3; fails harmlessly when the column already exists
+  await db.execAsync(`ALTER TABLE sync_queue ADD COLUMN entity_id TEXT`).catch(() => {});
   return db;
 }
 
@@ -78,26 +97,15 @@ export async function setAppState(key: AppStateKey, value: string | null): Promi
   else await db.runAsync(`INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)`, [key, value]);
 }
 
-export async function cacheTripsForDriver(driverId: string, trips: Array<{ id: string } & Record<string, any>>): Promise<void> {
+export async function saveCachedResponse(path: string, payload: unknown): Promise<void> {
   const db = await getOfflineDb();
-  const now = Date.now();
-  await db.withTransactionAsync(async () => {
-    for (const trip of trips) {
-      await db.runAsync(
-        `INSERT OR REPLACE INTO cached_trips (trip_id, driver_id, payload_json, updated_at) VALUES (?, ?, ?, ?)`,
-        [trip.id, driverId, JSON.stringify(trip), now]
-      );
-    }
-  });
+  await db.runAsync(`INSERT OR REPLACE INTO cached_responses (path, payload_json, updated_at) VALUES (?, ?, ?)`, [path, JSON.stringify(payload), Date.now()]);
 }
 
-export async function getCachedTripsForDriver(driverId: string): Promise<any[]> {
+export async function getCachedResponse<T = any>(path: string): Promise<{ data: T; savedAt: number } | null> {
   const db = await getOfflineDb();
-  const rows = await db.getAllAsync<{ payload_json: string }>(
-    `SELECT payload_json FROM cached_trips WHERE driver_id = ? ORDER BY updated_at DESC`,
-    [driverId]
-  );
-  return rows.map(r => JSON.parse(r.payload_json));
+  const row = await db.getFirstAsync<{ payload_json: string; updated_at: number }>(`SELECT payload_json, updated_at FROM cached_responses WHERE path = ?`, [path]);
+  return row ? { data: JSON.parse(row.payload_json), savedAt: row.updated_at } : null;
 }
 
 export async function enqueueOfflineOperation(params: {
@@ -143,11 +151,11 @@ function toOperation(r: any): QueuedOperation {
   };
 }
 
-export async function updateQueueItemStatus(clientOperationId: string, status: SyncItemStatus, extra?: { retryCount?: number; nextRetryAt?: number | null; lastError?: string | null }): Promise<void> {
+export async function updateQueueItemStatus(clientOperationId: string, status: SyncItemStatus, extra?: { retryCount?: number; nextRetryAt?: number | null; lastError?: string | null; entityId?: string | null }): Promise<void> {
   const db = await getOfflineDb();
   await db.runAsync(
-    `UPDATE sync_queue SET status = ?, retry_count = COALESCE(?, retry_count), next_retry_at = ?, last_error = ? WHERE client_operation_id = ?`,
-    [status, extra?.retryCount ?? null, extra?.nextRetryAt ?? null, extra?.lastError ?? null, clientOperationId]
+    `UPDATE sync_queue SET status = ?, retry_count = COALESCE(?, retry_count), next_retry_at = ?, last_error = ?, entity_id = COALESCE(?, entity_id) WHERE client_operation_id = ?`,
+    [status, extra?.retryCount ?? null, extra?.nextRetryAt ?? null, extra?.lastError ?? null, extra?.entityId ?? null, clientOperationId]
   );
 }
 
@@ -155,7 +163,29 @@ export async function countPendingQueueItems(): Promise<number> {
   const db = await getOfflineDb();
   const row = await db.getFirstAsync<{ cnt: number }>(`SELECT COUNT(*) as cnt FROM sync_queue WHERE status IN ('PENDING','FAILED')`);
   const gps = await db.getFirstAsync<{ cnt: number }>(`SELECT COUNT(*) as cnt FROM gps_buffer WHERE synced = 0`);
-  return (row?.cnt ?? 0) + (gps?.cnt ?? 0);
+  const uploads = await db.getFirstAsync<{ cnt: number }>(`SELECT COUNT(*) as cnt FROM upload_queue WHERE status IN ('PENDING','FAILED')`);
+  return (row?.cnt ?? 0) + (gps?.cnt ?? 0) + (uploads?.cnt ?? 0);
+}
+
+/** Everything the office does not have, including records it refused. Never delete these without asking the driver. */
+export async function countUndeliveredItems(): Promise<number> {
+  const db = await getOfflineDb();
+  const refused = await db.getFirstAsync<{ cnt: number }>(
+    `SELECT (SELECT COUNT(*) FROM sync_queue WHERE status = 'CONFLICT') + (SELECT COUNT(*) FROM upload_queue WHERE status = 'CONFLICT') as cnt`);
+  return await countPendingQueueItems() + (refused?.cnt ?? 0);
+}
+
+/** Removes an operation the server has answered finally, or that the driver chose to discard, with its photos. */
+export async function removeQueueItem(clientOperationId: string): Promise<void> {
+  const db = await getOfflineDb();
+  await db.runAsync(`DELETE FROM sync_queue WHERE client_operation_id = ?`, [clientOperationId]);
+}
+
+/** Finished work is kept a week as history for the driver. */
+export async function purgeOldHistory(now = Date.now()): Promise<void> {
+  const db = await getOfflineDb();
+  await db.runAsync(`DELETE FROM sync_queue WHERE status IN ('APPLIED','DUPLICATE') AND created_at < ?
+    AND NOT EXISTS (SELECT 1 FROM upload_queue u WHERE u.parent_operation_id = sync_queue.client_operation_id)`, [now - 7 * 86400_000]);
 }
 
 export async function bufferGpsPoint(pt: {
@@ -230,18 +260,20 @@ export async function deleteAnsweredGps(ids: string[]): Promise<void> {
 export async function wipeAllOfflineDriverData(): Promise<void> {
   const db = await getOfflineDb();
   await db.execAsync(`
-    DELETE FROM cached_trips;
+    DELETE FROM cached_responses;
     DELETE FROM sync_queue;
     DELETE FROM gps_buffer;
+    DELETE FROM upload_queue;
     DELETE FROM app_state;
   `);
+  await FileSystem.deleteAsync(UPLOAD_DIR, { idempotent: true }).catch(() => {});
 }
 
 /** Removes everything except work the server has not accepted yet, and its owner. */
 export async function clearSyncedAndCachedData(): Promise<void> {
   const db = await getOfflineDb();
   await db.execAsync(`
-    DELETE FROM cached_trips;
+    DELETE FROM cached_responses;
     DELETE FROM sync_queue WHERE status IN ('APPLIED', 'DUPLICATE');
     DELETE FROM gps_buffer WHERE synced = 1;
   `);

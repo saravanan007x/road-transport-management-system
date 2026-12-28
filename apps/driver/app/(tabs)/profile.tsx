@@ -1,15 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
 import { useDriverStore } from '../../src/store/useDriverStore';
-import { countPendingQueueItems } from '../../src/offline/database';
+import { countUndeliveredItems } from '../../src/offline/database';
 import { runOfflineSync } from '../../src/offline/syncEngine';
 import { stopAuthorizedTripTracking } from '../../src/services/locationService';
 import { t } from '../../src/i18n';
 import { driverApi } from '../../src/services/apiClient';
-import { getBiometricPreference, setBiometricPreference } from '../../src/services/secureStorage';
-import { Card, Field, PrimaryButton, StatusPill } from '../../src/components/Ui';
+import { useDriverQuery } from '../../src/services/useDriverQuery';
+import { useSubmission } from '../../src/services/useSubmission';
+import { biometricsAvailable, getBiometricPreference, promptBiometricUnlock, setBiometricPreference } from '../../src/services/secureStorage';
+import { Card, Field, Notices, PrimaryButton, SavedCopyNotice, StatusPill } from '../../src/components/Ui';
 import { COLORS, SPACING } from '../../src/theme';
 
 export default function DriverProfileScreen() {
@@ -18,9 +19,9 @@ export default function DriverProfileScreen() {
   const [bio, setBio] = useState(false);
   const [corrField, setCorrField] = useState<'phone' | 'address' | 'emergencyContact'>('emergencyContact');
   const [corrVal, setCorrVal] = useState('');
-  const [corrMsg, setCorrMsg] = useState('');
+  const { busy, msg, err, setErr, setMsg, run } = useSubmission();
 
-  const q = useQuery({ queryKey: ['driver-profile'], queryFn: () => driverApi('/driver/profile') });
+  const q = useDriverQuery('/driver/profile');
 
   useEffect(() => {
     getBiometricPreference().then(setBio).catch(() => {});
@@ -31,20 +32,25 @@ export default function DriverProfileScreen() {
     await driverApi('/driver/profile/language', { method: 'PATCH', body: JSON.stringify({ preferredLanguage: next }) }).catch(() => {});
   }
 
-  async function toggleBiometric(val: boolean) {
-    setBio(val);
-    await setBiometricPreference(val);
+  async function toggleBiometric(on: boolean) {
+    // Prove that the lock can be opened before relying on it
+    if (on && !(await biometricsAvailable())) return setErr(t(language, 'biometricUnavailable'));
+    if (on && !(await promptBiometricUnlock())) return;
+    await setBiometricPreference(on);
+    setBio(on);
   }
 
   async function submitCorrection() {
     if (!corrVal.trim()) return;
-    await driverApi('/driver/profile/correction-requests', {
-      method: 'POST',
-      body: JSON.stringify({ fieldName: corrField, requestedValue: corrVal.trim(), reason: 'Requested from driver mobile app' })
+    await run(async () => {
+      await driverApi('/driver/profile/correction-requests', {
+        method: 'POST',
+        body: JSON.stringify({ fieldName: corrField, requestedValue: corrVal.trim(), reason: 'Requested from driver mobile app' })
+      });
+      setCorrVal('');
+      setMsg(t(language, 'correctionSent'));
+      void q.refetch();
     });
-    setCorrVal('');
-    setCorrMsg('Correction request submitted to transport office for review.');
-    void q.refetch();
   }
 
   async function signOut() {
@@ -57,7 +63,7 @@ export default function DriverProfileScreen() {
   async function logout() {
     await stopAuthorizedTripTracking('SESSION_ENDED');
     await runOfflineSync(true).catch(() => {});
-    if (await countPendingQueueItems().catch(() => 0) === 0) return signOut();
+    if (await countUndeliveredItems().catch(() => 0) === 0) return signOut();
     Alert.alert(t(language, 'logoutUnsentTitle'), t(language, 'logoutUnsentBody'), [
       { text: t(language, 'cancel'), style: 'cancel' },
       { text: t(language, 'logoutAnyway'), style: 'destructive', onPress: () => void signOut() }
@@ -68,6 +74,8 @@ export default function DriverProfileScreen() {
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+      <Notices msg={msg} err={err} />
+      <SavedCopyNotice savedAt={q.savedAt} text={t(language, 'savedCopy')} />
       <Card>
         <Text style={styles.name}>{d?.name || 'Driver'}</Text>
         <Text style={styles.meta}>{d?.code} · {q.data?.company?.name} · {d?.branch?.name || ''}</Text>
@@ -107,7 +115,6 @@ export default function DriverProfileScreen() {
 
       <Card>
         <Text style={styles.secTitle}>{t(language, 'requestCorrection')}</Text>
-        {corrMsg ? <Text style={{ color: COLORS.success, fontSize: 12, marginBottom: 8 }}>{corrMsg}</Text> : null}
         <View style={{ flexDirection: 'row', gap: 6, marginBottom: 10 }}>
           {(['emergencyContact', 'phone', 'address'] as const).map(f => (
             <Pressable key={f} onPress={() => setCorrField(f)} style={[styles.chip, corrField === f && styles.chipActive]}>
@@ -116,7 +123,7 @@ export default function DriverProfileScreen() {
           ))}
         </View>
         <Field label="Requested New Value" value={corrVal} onChangeText={setCorrVal} />
-        <PrimaryButton label={t(language, 'requestCorrection')} variant="secondary" onPress={submitCorrection} />
+        <PrimaryButton label={t(language, 'requestCorrection')} variant="secondary" onPress={submitCorrection} disabled={busy} />
       </Card>
 
       <Card>
@@ -133,7 +140,7 @@ export default function DriverProfileScreen() {
       </Card>
 
       <PrimaryButton label={t(language, 'syncStatus')} variant="secondary" onPress={() => router.push('/sync')} />
-      <PrimaryButton label={t(language, 'logoutButton')} variant="danger" onPress={logout} />
+      <PrimaryButton label={t(language, 'logoutButton')} variant="danger" onPress={() => void run(logout)} disabled={busy} />
     </ScrollView>
   );
 }

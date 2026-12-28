@@ -4,6 +4,7 @@ import { clearAuthToken } from '../services/secureStorage';
 import { wipeAllOfflineDriverData } from '../offline/database';
 import { retainUnsyncedAfterExpiry } from '../services/driverSession';
 import { stopAuthorizedTripTracking } from '../services/locationService';
+import { queryClient } from '../services/queryClient';
 import { TrackingStatus } from '../services/trackingState';
 
 export interface DriverSessionProfile {
@@ -54,6 +55,8 @@ export const useDriverStore = create<DriverStoreState>(set => ({
   clearSession: async (notice = null, options = {}) => {
     await stopAuthorizedTripTracking('SESSION_ENDED').catch(() => {});
     await clearAuthToken().catch(() => {});
+    // The next driver on this phone must not see anything from this one
+    queryClient.clear();
     await (options.keepUnsynced ? retainUnsyncedAfterExpiry() : wipeAllOfflineDriverData()).catch(() => {});
     set({
       authenticated: false,

@@ -1,108 +1,88 @@
-import React, { useState } from 'react';
-import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
-import * as ImagePicker from 'expo-image-picker';
-import { useQuery } from '@tanstack/react-query';
+import React, { useCallback, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useDriverStore } from '../../src/store/useDriverStore';
 import { t } from '../../src/i18n';
-import { driverApi, uploadDriverDocument } from '../../src/services/apiClient';
-import { Card, PrimaryButton, SafetyBanner, StatusPill } from '../../src/components/Ui';
+import { listUnsentOperations } from '../../src/offline/database';
+import { runOfflineSync } from '../../src/offline/syncEngine';
+import { listUploads, PickedPhoto, queueUpload } from '../../src/offline/uploads';
+import { useDriverQuery } from '../../src/services/useDriverQuery';
+import { useSubmission } from '../../src/services/useSubmission';
+import { PhotoField } from '../../src/components/PhotoField';
+import { Card, Notices, PrimaryButton, SafetyBanner, SavedCopyNotice, StatusPill } from '../../src/components/Ui';
 import { COLORS, SPACING } from '../../src/theme';
 
+const WAITING = 'op:';
+
 export default function PodCaptureScreen() {
-  const { tripId, deliveryId } = useLocalSearchParams<{ tripId: string; deliveryId?: string }>();
+  const { tripId, target } = useLocalSearchParams<{ tripId: string; target?: string }>();
   const language = useDriverStore(s => s.language);
-  const [selectedDeliveryId, setSelectedDeliveryId] = useState(deliveryId || '');
-  const [picked, setPicked] = useState<{ uri: string; fileName: string; mimeType: string } | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [msg, setMsg] = useState('');
-  const [err, setErr] = useState('');
+  const { busy, msg, err, setErr, setMsg, run } = useSubmission();
+  const [selected, setSelected] = useState(target || '');
+  const [photo, setPhoto] = useState<PickedPhoto | null>(null);
+  const [waiting, setWaiting] = useState<Array<{ id: string; recipientName: string; outcome: string; packages: number }>>([]);
 
-  const q = useQuery({ queryKey: ['driver-trip', tripId], queryFn: () => driverApi(`/driver/trips/${tripId}`), enabled: Boolean(tripId) });
-  const deliveries = q.data?.deliveries || [];
-  const targetId = selectedDeliveryId || deliveries[0]?.id || '';
+  const q = useDriverQuery(`/driver/trips/${tripId}`, Boolean(tripId));
+  const deliveries: any[] = q.data?.deliveries || [];
 
-  async function takePhoto() {
-    setErr('');
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) { setErr('Camera permission is required to photograph POD documents.'); return; }
-    const res = await ImagePicker.launchCameraAsync({ quality: 0.7, mediaTypes: ['images'] });
-    if (!res.canceled && res.assets[0]) {
-      const a = res.assets[0];
-      setPicked({ uri: a.uri, fileName: a.fileName || `pod-${Date.now()}.jpg`, mimeType: a.mimeType || 'image/jpeg' });
-    }
-  }
+  // Deliveries recorded offline have no server id yet, but their POD can already be photographed
+  const loadWaiting = useCallback(async () => {
+    const ops = await listUnsentOperations().catch(() => []);
+    setWaiting(ops.filter(op => op.operationType === 'DELIVERY_SUBMIT' && op.tripId === tripId).map(op => {
+      const p = JSON.parse(op.payloadJson);
+      return { id: `${WAITING}${op.clientOperationId}`, recipientName: p.recipientName, outcome: p.outcome, packages: p.acceptedPackages };
+    }));
+  }, [tripId]);
+  useFocusEffect(useCallback(() => { void loadWaiting(); }, [loadWaiting]));
 
-  async function pickGallery() {
-    setErr('');
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) { setErr('Gallery permission is required to choose a POD image.'); return; }
-    const res = await ImagePicker.launchImageLibraryAsync({ quality: 0.7, mediaTypes: ['images'] });
-    if (!res.canceled && res.assets[0]) {
-      const a = res.assets[0];
-      setPicked({ uri: a.uri, fileName: a.fileName || `pod-${Date.now()}.jpg`, mimeType: a.mimeType || 'image/jpeg' });
-    }
-  }
+  const rows = [
+    ...waiting.map(w => ({ id: w.id, title: w.recipientName, detail: `${w.outcome.replaceAll('_', ' ')} · ${w.packages} pkgs`, status: 'WAITING_TO_SYNC', note: '' })),
+    ...deliveries.map(d => ({ id: d.id, title: `${d.deliveryNumber} · ${d.recipientName}`, detail: `${d.outcome.replaceAll('_', ' ')} · ${d.acceptedPackages} pkgs`, status: d.podStatus, note: d.podReviewNotes || '' }))
+  ];
+  const selectedId = rows.some(r => r.id === selected) ? selected : rows[0]?.id || '';
 
   async function upload() {
-    if (!targetId || !picked) { setErr('Select a delivery and capture/choose a POD photo first.'); return; }
-    setUploading(true);
-    setErr('');
-    try {
-      const doc = await uploadDriverDocument({
-        kind: 'delivery',
-        recordId: targetId,
-        type: 'SIGNED_LR_POD',
-        uri: picked.uri,
-        fileName: picked.fileName,
-        mimeType: picked.mimeType
-      });
-      setPicked(null);
-      setMsg(doc.quarantined
-        ? `Uploaded but QUARANTINED (${doc.quarantineReason || doc.scanStatus}). Contact transport office.`
-        : `POD uploaded (${doc.scanStatus}). Status: Pending Office Verification.`);
-      void q.refetch();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Upload failed');
-    } finally {
-      setUploading(false);
-    }
+    if (!selectedId || !photo) return setErr(t(language, 'podChooseFirst'));
+    await run(async () => {
+      const isWaiting = selectedId.startsWith(WAITING);
+      const id = await queueUpload({ kind: 'delivery', documentType: 'SIGNED_LR_POD', photo, ...(isWaiting ? { parentOperationId: selectedId.slice(WAITING.length) } : { recordId: selectedId }) });
+      setPhoto(null);
+      await runOfflineSync(true).catch(() => {});
+      const left = (await listUploads()).find(u => u.id === id);
+      if (left?.status === 'CONFLICT') throw new Error(left.lastError || t(language, 'actionFailed'));
+      setMsg(t(language, left ? 'offlineSavedNotice' : 'podUploaded'));
+    });
+    await loadWaiting();
+    void q.refetch();
   }
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <SafetyBanner text={t(language, 'safetyBanner')} />
-      {msg ? <View style={styles.okBox}><Text style={styles.okText}>{msg}</Text></View> : null}
-      {err ? <View style={styles.errBox}><Text style={styles.errText}>{err}</Text></View> : null}
+      <Notices msg={msg} err={err} />
+      <SavedCopyNotice savedAt={q.savedAt} text={t(language, 'savedCopy')} />
 
       <Card>
         <Text style={styles.title}>{t(language, 'podTitle')}</Text>
         <Text style={styles.meta}>{t(language, 'podVerificationNotice')}</Text>
 
-        {deliveries.map((d: any) => (
-          <View key={d.id} style={styles.delRow}>
+        {rows.map(d => (
+          <Pressable key={d.id} onPress={() => setSelected(d.id)} accessibilityRole="radio" accessibilityState={{ checked: d.id === selectedId }} style={[styles.delRow, d.id === selectedId && styles.delRowSelected]}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.delTitle}>{d.deliveryNumber} · {d.recipientName}</Text>
-              <Text style={styles.meta}>Outcome: {d.outcome} · {d.acceptedPackages} pkgs</Text>
-              {d.podReviewNotes ? <Text style={{ color: COLORS.danger, fontSize: 12 }}>Office note: {d.podReviewNotes}</Text> : null}
+              <Text style={styles.delTitle}>{d.title}</Text>
+              <Text style={styles.meta}>{d.detail}</Text>
+              {d.note ? <Text style={{ color: COLORS.danger, fontSize: 12 }}>{t(language, 'officeNote')}: {d.note}</Text> : null}
             </View>
-            <StatusPill status={d.podStatus} />
-          </View>
+            <StatusPill status={d.status} />
+          </Pressable>
         ))}
 
-        {deliveries.length === 0 ? <Text style={styles.meta}>Record a delivery confirmation first before uploading POD.</Text> : null}
-
-        <View style={{ marginTop: 12 }}>
-          <PrimaryButton label={t(language, 'podTakePhoto')} onPress={takePhoto} />
-          <PrimaryButton label={t(language, 'podChooseGallery')} variant="secondary" onPress={pickGallery} />
-        </View>
-
-        {picked ? (
+        {rows.length === 0 ? <Text style={styles.meta}>{t(language, 'podNoDelivery')}</Text> : (
           <View style={{ marginTop: 12 }}>
-            <Image source={{ uri: picked.uri }} style={styles.preview} resizeMode="contain" />
-            <PrimaryButton label={uploading ? 'Uploading…' : t(language, 'podUploadButton')} onPress={upload} disabled={uploading} />
+            <PhotoField photo={photo} onChange={setPhoto} />
+            <PrimaryButton label={busy ? t(language, 'uploading') : t(language, 'podUploadButton')} onPress={upload} disabled={busy || !photo} />
           </View>
-        ) : null}
+        )}
       </Card>
     </ScrollView>
   );
@@ -113,11 +93,7 @@ const styles = StyleSheet.create({
   content: { padding: SPACING.md },
   title: { fontSize: 18, fontWeight: '800', color: COLORS.navy, marginBottom: 6 },
   meta: { fontSize: 12, color: COLORS.textMuted, marginTop: 2 },
-  delRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderColor: COLORS.border, gap: 8 },
-  delTitle: { fontSize: 14, fontWeight: '700', color: COLORS.text },
-  preview: { width: '100%', height: 220, borderRadius: 8, backgroundColor: '#000', marginBottom: 10 },
-  okBox: { backgroundColor: COLORS.successBg, padding: 10, borderRadius: 8, marginBottom: 10 },
-  okText: { color: COLORS.success, fontSize: 13, fontWeight: '600' },
-  errBox: { backgroundColor: COLORS.dangerBg, padding: 10, borderRadius: 8, marginBottom: 10 },
-  errText: { color: COLORS.danger, fontSize: 13, fontWeight: '600' }
+  delRow: { flexDirection: 'row', alignItems: 'center', padding: 10, borderWidth: 1, borderColor: COLORS.border, borderRadius: 8, gap: 8, marginTop: 8 },
+  delRowSelected: { borderColor: COLORS.navy, backgroundColor: COLORS.infoBg },
+  delTitle: { fontSize: 14, fontWeight: '700', color: COLORS.text }
 });

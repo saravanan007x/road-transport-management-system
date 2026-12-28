@@ -1,19 +1,17 @@
 import React, { useEffect } from 'react';
 import { ActivityIndicator, AppState, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { useDriverStore } from '../src/store/useDriverStore';
 import { getBiometricPreference, loadAuthToken, promptBiometricUnlock } from '../src/services/secureStorage';
-import { driverApi, registerSessionExpiredHandler } from '../src/services/apiClient';
+import { registerSessionExpiredHandler } from '../src/services/apiClient';
+import { queryClient } from '../src/services/queryClient';
+import { loadWithSavedCopy } from '../src/services/useDriverQuery';
 import { prepareDeviceForDriver } from '../src/services/driverSession';
 import { refreshTracking, resumeDeviceWork } from '../src/services/resumeDeviceWork';
 import { COLORS } from '../src/theme';
-
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 1, staleTime: 20_000 } }
-});
 
 export default function RootLayout() {
   const router = useRouter();
@@ -37,7 +35,8 @@ export default function RootLayout() {
               return;
             }
           }
-          const prof = await driverApi('/driver/profile');
+          // Without a connection the driver still needs the trip, so open with the copy saved on this phone
+          const { data: prof } = await loadWithSavedCopy<any>('/driver/profile');
           await prepareDeviceForDriver(prof.driver.id, true);
           setAuthenticated({
             user: prof.user,
@@ -47,7 +46,7 @@ export default function RootLayout() {
           void resumeDeviceWork();
         }
       } catch {
-        // Keep unauthenticated if token invalid or offline without session
+        // Token refused, or no connection and nothing saved yet
       } finally {
         setReady(true);
       }

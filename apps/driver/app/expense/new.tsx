@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
 import { useDriverStore } from '../../src/store/useDriverStore';
 import { t } from '../../src/i18n';
-import { ApiError, driverApi } from '../../src/services/apiClient';
-import { countPendingQueueItems, enqueueOfflineOperation } from '../../src/offline/database';
-import { Card, Field, PrimaryButton, SafetyBanner } from '../../src/components/Ui';
+import { Card, Field, Notices, PrimaryButton, SafetyBanner, SavedCopyNotice } from '../../src/components/Ui';
+import { PhotoField } from '../../src/components/PhotoField';
+import { PickedPhoto } from '../../src/offline/uploads';
+import { useDriverQuery } from '../../src/services/useDriverQuery';
+import { useSubmission } from '../../src/services/useSubmission';
 import { COLORS, SPACING } from '../../src/theme';
 
 const CATEGORIES = ['DIESEL', 'TOLL', 'FASTAG', 'PARKING', 'LOADING_UNLOADING', 'DRIVER_ALLOWANCE', 'VEHICLE_REPAIR', 'WEIGHBRIDGE', 'PETROL', 'CNG', 'MISC'] as const;
@@ -14,9 +15,10 @@ const CATEGORIES = ['DIESEL', 'TOLL', 'FASTAG', 'PARKING', 'LOADING_UNLOADING', 
 export default function NewExpenseScreen() {
   const { tripId: paramTripId, fuel } = useLocalSearchParams<{ tripId?: string; fuel?: string }>();
   const router = useRouter();
-  const { language, setSyncStatus } = useDriverStore();
+  const language = useDriverStore(s => s.language);
+  const { busy, msg, err, setErr, submit: send } = useSubmission();
 
-  const tripsQ = useQuery({ queryKey: ['driver-trips-active'], queryFn: () => driverApi<{ items: any[] }>('/driver/trips?bucket=all') });
+  const tripsQ = useDriverQuery<{ items: any[] }>('/driver/trips?bucket=all');
   const trips = tripsQ.data?.items || [];
 
   const [tripId, setTripId] = useState(paramTripId || '');
@@ -28,46 +30,43 @@ export default function NewExpenseScreen() {
   const [station, setStation] = useState('');
   const [receiptRef, setReceiptRef] = useState('');
   const [notes, setNotes] = useState('');
-  const [msg, setMsg] = useState('');
-  const [err, setErr] = useState('');
+  const [photo, setPhoto] = useState<PickedPhoto | null>(null);
 
   const effectiveTripId = tripId || trips[0]?.id || '';
   const isFuel = ['DIESEL', 'PETROL', 'CNG'].includes(category);
 
   async function submit(isDraft: boolean) {
-    if (!effectiveTripId) { setErr('Please select an assigned trip.'); return; }
-    setErr('');
-    const payload: Record<string, any> = {
+    if (!effectiveTripId) return setErr(t(language, 'tripRequired'));
+    const isAmount = (v: string) => /^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) > 0;
+    if (isFuel ? !isAmount(unitPrice) || !(Number(quantity) > 0) : !isAmount(amount)) return setErr(t(language, isFuel ? 'fuelAmountRequired' : 'amountRequired'));
+    if (odometer && !/^\d+$/.test(odometer.trim())) return setErr(t(language, 'odometerInvalid'));
+    const result = await send(() => ({
+      operationType: 'EXPENSE_SUBMIT',
       tripId: effectiveTripId,
-      category,
-      paidBy: 'DRIVER',
-      isDraft,
-      ...(isFuel && quantity && unitPrice ? { quantity, unitPrice } : { totalAmount: amount }),
-      ...(odometer ? { odometerReading: Number(odometer) } : {}),
-      ...(station ? { fuelStation: station.trim(), supplierName: station.trim() } : {}),
-      ...(receiptRef ? { receiptRef: receiptRef.trim() } : {}),
-      ...(notes ? { notes: notes.trim() } : {})
-    };
-    try {
-      const row = await driverApi('/driver/expenses', { method: 'POST', body: JSON.stringify(payload) });
-      setMsg(`Expense ${row.expenseNumber} ${isDraft ? 'saved as draft' : 'submitted for office approval'}.`);
-      setTimeout(() => router.back(), 900);
-    } catch (e) {
-      if (e instanceof ApiError && e.isNetworkError) {
-        await enqueueOfflineOperation({ operationType: 'EXPENSE_SUBMIT', tripId: effectiveTripId, payload });
-        setSyncStatus(await countPendingQueueItems());
-        setMsg(t(language, 'offlineSavedNotice'));
-      } else {
-        setErr(e instanceof Error ? e.message : 'Expense submission failed');
+      path: '/driver/expenses',
+      photo: photo ? { kind: 'expense', documentType: 'EXPENSE_RECEIPT', file: photo } : null,
+      payload: {
+        tripId: effectiveTripId,
+        category,
+        paidBy: 'DRIVER',
+        isDraft,
+        // The day the money was spent, also when the claim is uploaded later
+        expenseDate: new Date().toISOString(),
+        ...(isFuel ? { quantity: quantity.trim(), unitPrice: unitPrice.trim() } : { totalAmount: amount.trim() }),
+        ...(odometer ? { odometerReading: Number(odometer) } : {}),
+        ...(station ? { fuelStation: station.trim(), supplierName: station.trim() } : {}),
+        ...(receiptRef ? { receiptRef: receiptRef.trim() } : {}),
+        ...(notes ? { notes: notes.trim() } : {})
       }
-    }
+    }), row => `Expense ${row.expenseNumber} ${isDraft ? 'saved as draft' : 'submitted for office approval'}.`);
+    if (result) setTimeout(() => router.back(), 1200);
   }
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <SafetyBanner text={t(language, 'safetyBanner')} />
-      {msg ? <View style={styles.okBox}><Text style={styles.okText}>{msg}</Text></View> : null}
-      {err ? <View style={styles.errBox}><Text style={styles.errText}>{err}</Text></View> : null}
+      <Notices msg={msg} err={err} />
+      <SavedCopyNotice savedAt={tripsQ.savedAt} text={t(language, 'savedCopy')} />
 
       <Card>
         <Text style={styles.label}>Trip</Text>
@@ -102,8 +101,10 @@ export default function NewExpenseScreen() {
         <Field label={t(language, 'receiptRefLabel')} value={receiptRef} onChangeText={setReceiptRef} />
         <Field label={t(language, 'notesLabel')} value={notes} onChangeText={setNotes} multiline />
 
-        <PrimaryButton label={t(language, 'submitExpense')} onPress={() => submit(false)} />
-        <PrimaryButton label={t(language, 'saveDraft')} variant="secondary" onPress={() => submit(true)} />
+        <Text style={styles.label}>{t(language, 'receiptPhotoLabel')}</Text>
+        <PhotoField photo={photo} onChange={setPhoto} />
+        <PrimaryButton label={t(language, 'submitExpense')} onPress={() => submit(false)} disabled={busy} />
+        <PrimaryButton label={t(language, 'saveDraft')} variant="secondary" onPress={() => submit(true)} disabled={busy} />
       </Card>
     </ScrollView>
   );
@@ -116,9 +117,5 @@ const styles = StyleSheet.create({
   chip: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.bg },
   chipActive: { backgroundColor: COLORS.navy, borderColor: COLORS.navy },
   chipText: { fontSize: 12, fontWeight: '700', color: COLORS.text },
-  chipTextActive: { color: '#FFFFFF' },
-  okBox: { backgroundColor: COLORS.successBg, padding: 10, borderRadius: 8, marginBottom: 10 },
-  okText: { color: COLORS.success, fontSize: 13, fontWeight: '600' },
-  errBox: { backgroundColor: COLORS.dangerBg, padding: 10, borderRadius: 8, marginBottom: 10 },
-  errText: { color: COLORS.danger, fontSize: 13, fontWeight: '600' }
+  chipTextActive: { color: '#FFFFFF' }
 });

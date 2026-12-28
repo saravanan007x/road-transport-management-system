@@ -1,28 +1,31 @@
 import React, { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
 import { useDriverStore } from '../../src/store/useDriverStore';
 import { t } from '../../src/i18n';
 import { driverApi } from '../../src/services/apiClient';
-import { Card, PrimaryButton, StatusPill } from '../../src/components/Ui';
+import { useDriverQuery } from '../../src/services/useDriverQuery';
+import { useSubmission } from '../../src/services/useSubmission';
+import { Card, Notices, PrimaryButton, SavedCopyNotice, StatusPill } from '../../src/components/Ui';
 import { COLORS, SPACING } from '../../src/theme';
 
 export default function DriverExpensesAndFinanceScreen() {
   const router = useRouter();
   const language = useDriverStore(s => s.language);
   const [tab, setTab] = useState<'expenses' | 'finance'>('expenses');
-  const [notice, setNotice] = useState('');
+  const { busy, msg, err, setMsg, run } = useSubmission();
 
-  const expQ = useQuery({ queryKey: ['driver-expenses'], queryFn: () => driverApi('/driver/expenses') });
-  const finQ = useQuery({ queryKey: ['driver-finance'], queryFn: () => driverApi('/driver/finance') });
+  const expQ = useDriverQuery('/driver/expenses');
+  const finQ = useDriverQuery('/driver/finance');
 
   async function respondSettlement(id: string, action: 'ACKNOWLEDGE' | 'CLARIFICATION_REQUESTED') {
-    await driverApi(`/driver/settlements/${id}/respond`, {
-      method: 'POST',
-      body: JSON.stringify({ action, notes: action === 'ACKNOWLEDGE' ? 'Acknowledged in driver app' : 'Please clarify settlement calculation' })
+    await run(async () => {
+      await driverApi(`/driver/settlements/${id}/respond`, {
+        method: 'POST',
+        body: JSON.stringify({ action, notes: action === 'ACKNOWLEDGE' ? 'Acknowledged in driver app' : 'Please clarify settlement calculation' })
+      });
+      setMsg(action === 'ACKNOWLEDGE' ? 'Settlement acknowledged' : 'Clarification request sent to finance office');
     });
-    setNotice(action === 'ACKNOWLEDGE' ? 'Settlement acknowledged' : 'Clarification request sent to finance office');
     void finQ.refetch();
   }
 
@@ -41,7 +44,8 @@ export default function DriverExpensesAndFinanceScreen() {
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={expQ.isRefetching || finQ.isRefetching} onRefresh={() => { void expQ.refetch(); void finQ.refetch(); }} />}
       >
-        {notice ? <View style={styles.noticeBox}><Text style={styles.noticeText}>{notice}</Text></View> : null}
+        <Notices msg={msg} err={err || (((tab === 'expenses' ? expQ.error : finQ.error) as Error | null)?.message ?? '')} />
+        <SavedCopyNotice savedAt={tab === 'expenses' ? expQ.savedAt : finQ.savedAt} text={t(language, 'savedCopy')} />
 
         {tab === 'expenses' ? (
           <>
@@ -49,10 +53,10 @@ export default function DriverExpensesAndFinanceScreen() {
               <View style={{ flex: 1 }}><PrimaryButton label={t(language, 'addExpense')} onPress={() => router.push('/expense/new')} /></View>
               <View style={{ flex: 1 }}><PrimaryButton label={t(language, 'addFuel')} variant="secondary" onPress={() => router.push('/expense/new?fuel=1')} /></View>
             </View>
-            {(expQ.data?.items || []).length === 0 ? (
+            {!expQ.data ? null : expQ.data.items.length === 0 ? (
               <Card><Text style={styles.muted}>No trip expenses submitted yet.</Text></Card>
             ) : (
-              (expQ.data?.items || []).map((e: any) => (
+              expQ.data.items.map((e: any) => (
                 <Card key={e.id}>
                   <View style={styles.rowBetween}>
                     <Text style={styles.title}>{e.category.replaceAll('_', ' ')}</Text>
@@ -96,8 +100,8 @@ export default function DriverExpensesAndFinanceScreen() {
                 </View>
                 <Text style={styles.muted}>Trip {s.trip?.tripNumber} · Net Balance: INR {s.netBalance} · Settled: INR {s.settledAmount}</Text>
                 <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-                  <View style={{ flex: 1 }}><PrimaryButton label={t(language, 'acknowledgeSettlement')} variant="secondary" onPress={() => respondSettlement(s.id, 'ACKNOWLEDGE')} /></View>
-                  <View style={{ flex: 1 }}><PrimaryButton label={t(language, 'raiseClarification')} variant="secondary" onPress={() => respondSettlement(s.id, 'CLARIFICATION_REQUESTED')} /></View>
+                  <View style={{ flex: 1 }}><PrimaryButton label={t(language, 'acknowledgeSettlement')} variant="secondary" onPress={() => respondSettlement(s.id, 'ACKNOWLEDGE')} disabled={busy} /></View>
+                  <View style={{ flex: 1 }}><PrimaryButton label={t(language, 'raiseClarification')} variant="secondary" onPress={() => respondSettlement(s.id, 'CLARIFICATION_REQUESTED')} disabled={busy} /></View>
                 </View>
               </Card>
             ))}
@@ -116,8 +120,6 @@ const styles = StyleSheet.create({
   tabTxt: { fontSize: 13, fontWeight: '700', color: COLORS.textMuted },
   tabTxtActive: { color: COLORS.navy },
   content: { padding: SPACING.md },
-  noticeBox: { backgroundColor: COLORS.successBg, padding: 10, borderRadius: 8, marginBottom: 10 },
-  noticeText: { color: COLORS.success, fontSize: 13, fontWeight: '600' },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   title: { fontSize: 15, fontWeight: '800', color: COLORS.navy },
   amount: { fontSize: 17, fontWeight: '800', color: COLORS.text, marginTop: 4 },

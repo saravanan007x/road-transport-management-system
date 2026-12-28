@@ -1,94 +1,66 @@
 import React, { useState } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
 import { useDriverStore } from '../../src/store/useDriverStore';
 import { t } from '../../src/i18n';
-import { ApiError, driverApi } from '../../src/services/apiClient';
-import { countPendingQueueItems, enqueueOfflineOperation } from '../../src/offline/database';
 import { getSinglePointIfPermitted, startAuthorizedTripTracking, stopAuthorizedTripTracking } from '../../src/services/locationService';
+import { useDriverQuery } from '../../src/services/useDriverQuery';
+import { useSubmission } from '../../src/services/useSubmission';
 import { refreshTracking } from '../../src/services/resumeDeviceWork';
 import { TrackingStatusView } from '../../src/components/TrackingStatusView';
-import { Card, Field, PrimaryButton, SafetyBanner, StatusPill } from '../../src/components/Ui';
+import { Card, Field, Notices, PrimaryButton, SafetyBanner, SavedCopyNotice, StatusPill } from '../../src/components/Ui';
 import { COLORS, SPACING } from '../../src/theme';
 
 export default function TripDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { language, tracking, setSyncStatus } = useDriverStore();
+  const { language, tracking } = useDriverStore();
+  const { busy, msg, err, setErr, setMsg, run, submit } = useSubmission();
   const [rejectReason, setRejectReason] = useState('');
   const [showReject, setShowReject] = useState(false);
-  const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
 
-  const q = useQuery({
-    queryKey: ['driver-trip', id],
-    queryFn: () => driverApi(`/driver/trips/${id}`),
-    enabled: Boolean(id)
-  });
+  const q = useDriverQuery(`/driver/trips/${id}`, Boolean(id));
 
   const trip = q.data;
   const isTrackingThis = tracking?.tripId === id;
   const needsRestart = tracking?.state === 'INTERRUPTED' && tracking.issue === 'SERVICE_STOPPED';
 
   async function sendAck(status: 'ACKNOWLEDGED' | 'ACCEPTED' | 'REJECTED') {
-    if (!id) return;
-    setError('');
-    try {
-      await driverApi(`/driver/trips/${id}/acknowledge`, {
-        method: 'POST',
-        body: JSON.stringify({ status, reason: status === 'REJECTED' ? rejectReason : undefined })
-      });
-      setNotice(`Assignment ${status.toLowerCase()} recorded.`);
-      setShowReject(false);
-      void q.refetch();
-    } catch (err) {
-      if (err instanceof ApiError && err.isNetworkError) {
-        await enqueueOfflineOperation({ operationType: 'TRIP_ACKNOWLEDGE', tripId: id, payload: { status, reason: rejectReason || undefined } });
-        setSyncStatus(await countPendingQueueItems());
-        setNotice(t(language, 'offlineSavedNotice'));
-      } else {
-        setError(err instanceof Error ? err.message : 'Action failed');
-      }
-    }
+    const reason = rejectReason.trim();
+    if (status === 'REJECTED' && !reason) return setErr(t(language, 'rejectReasonPlaceholder'));
+    const result = await submit(() => ({
+      operationType: 'TRIP_ACKNOWLEDGE',
+      tripId: id,
+      path: `/driver/trips/${id}/acknowledge`,
+      payload: { status, reason: status === 'REJECTED' ? reason : undefined }
+    }), () => `Assignment ${status.toLowerCase()} recorded.`);
+    if (!result) return;
+    setShowReject(false);
+    void q.refetch();
   }
 
-  async function sendEvent(eventType: string, locationLabel: string) {
-    if (!id) return;
-    setError('');
-    const pt = await getSinglePointIfPermitted().catch(() => null);
-    const payload = {
-      eventType,
-      location: locationLabel,
-      latitude: pt?.latitude ?? null,
-      longitude: pt?.longitude ?? null,
-      accuracyMeters: pt?.accuracyMeters ?? null
-    };
-    try {
-      await driverApi(`/driver/trips/${id}/events`, { method: 'POST', body: JSON.stringify(payload) });
-      setNotice(`Updated: ${eventType.replaceAll('_', ' ')}`);
-      void q.refetch();
-    } catch (err) {
-      if (err instanceof ApiError && err.isNetworkError) {
-        await enqueueOfflineOperation({ operationType: 'TRIP_EVENT', tripId: id, payload });
-        setSyncStatus(await countPendingQueueItems());
-        setNotice(t(language, 'offlineSavedNotice'));
-      } else {
-        setError(err instanceof Error ? err.message : 'Event failed');
-      }
-    }
+  async function sendEvent(eventType: string, location: string) {
+    const result = await submit(async () => {
+      const pt = await getSinglePointIfPermitted().catch(() => null);
+      return {
+        operationType: 'TRIP_EVENT',
+        tripId: id,
+        path: `/driver/trips/${id}/events`,
+        payload: { eventType, location, latitude: pt?.latitude ?? null, longitude: pt?.longitude ?? null, accuracyMeters: pt?.accuracyMeters ?? null }
+      };
+    }, () => `Updated: ${eventType.replaceAll('_', ' ')}`);
+    if (result) void q.refetch();
   }
 
   async function toggleGps() {
-    if (!id) return;
-    setError('');
-    setNotice('');
-    if (isTrackingThis && !needsRestart) {
-      await stopAuthorizedTripTracking('DRIVER');
-    } else {
-      const res = await startAuthorizedTripTracking(id);
-      if (res.error) setError(t(language, `gpsError_${res.error}`));
-    }
+    setMsg('');
+    await run(async () => {
+      if (isTrackingThis && !needsRestart) await stopAuthorizedTripTracking('DRIVER');
+      else {
+        const res = await startAuthorizedTripTracking(id);
+        if (res.error) throw new Error(t(language, `gpsError_${res.error}`));
+      }
+    });
     await refreshTracking();
   }
 
@@ -101,8 +73,8 @@ export default function TripDetailScreen() {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <SafetyBanner text={t(language, 'safetyBanner')} />
-      {notice ? <View style={styles.okBox}><Text style={styles.okText}>{notice}</Text></View> : null}
-      {error ? <View style={styles.errBox}><Text style={styles.errText}>{error}</Text></View> : null}
+      <Notices msg={msg} err={err} />
+      <SavedCopyNotice savedAt={q.savedAt} text={t(language, 'savedCopy')} />
 
       {trip ? (
         <>
@@ -122,14 +94,14 @@ export default function TripDetailScreen() {
           {['PLANNED', 'VEHICLE_ALLOCATED'].includes(trip.status) ? (
             <Card>
               <Text style={styles.secTitle}>Assignment Response</Text>
-              <PrimaryButton label={t(language, 'acceptTrip')} onPress={() => sendAck('ACCEPTED')} />
-              <PrimaryButton label={t(language, 'acknowledgeTrip')} variant="secondary" onPress={() => sendAck('ACKNOWLEDGED')} />
+              <PrimaryButton label={t(language, 'acceptTrip')} onPress={() => sendAck('ACCEPTED')} disabled={busy} />
+              <PrimaryButton label={t(language, 'acknowledgeTrip')} variant="secondary" onPress={() => sendAck('ACKNOWLEDGED')} disabled={busy} />
               {!showReject ? (
                 <PrimaryButton label={t(language, 'rejectTrip')} variant="danger" onPress={() => setShowReject(true)} />
               ) : (
                 <>
                   <Field label={t(language, 'rejectTrip')} placeholder={t(language, 'rejectReasonPlaceholder')} value={rejectReason} onChangeText={setRejectReason} />
-                  <PrimaryButton label="Confirm Rejection" variant="danger" onPress={() => sendAck('REJECTED')} />
+                  <PrimaryButton label="Confirm Rejection" variant="danger" onPress={() => sendAck('REJECTED')} disabled={busy} />
                 </>
               )}
             </Card>
@@ -144,6 +116,7 @@ export default function TripDetailScreen() {
                 label={isTrackingThis && !needsRestart ? t(language, 'stopGpsTracking') : t(language, 'startGpsTracking')}
                 variant={isTrackingThis && !needsRestart ? 'danger' : 'primary'}
                 onPress={toggleGps}
+                disabled={busy}
               />
             </Card>
           ) : null}
@@ -151,13 +124,13 @@ export default function TripDetailScreen() {
           <Card>
             <Text style={styles.secTitle}>Guided Trip Execution</Text>
             <Text style={styles.meta}>{t(language, 'dispatchGateNotice')}</Text>
-            <PrimaryButton label={t(language, 'arrivedPickup')} variant="secondary" onPress={() => sendEvent('ARRIVED_AT_PICKUP', trip.originAddress || trip.originCity)} />
+            <PrimaryButton label={t(language, 'arrivedPickup')} variant="secondary" onPress={() => sendEvent('ARRIVED_AT_PICKUP', trip.originAddress || trip.originCity)} disabled={busy} />
             <PrimaryButton label={t(language, 'loadingConfirm')} variant="secondary" onPress={() => router.push(`/trip/loading?tripId=${trip.id}`)} />
-            <PrimaryButton label={t(language, 'startJourney')} onPress={() => sendEvent('JOURNEY_STARTED', `${trip.originCity} Departure`)} />
-            <PrimaryButton label={t(language, 'arrivedDelivery')} variant="secondary" onPress={() => sendEvent('ARRIVED_AT_DELIVERY', trip.destinationAddress || trip.destinationCity)} />
+            <PrimaryButton label={t(language, 'startJourney')} onPress={() => sendEvent('JOURNEY_STARTED', `${trip.originCity} Departure`)} disabled={busy} />
+            <PrimaryButton label={t(language, 'arrivedDelivery')} variant="secondary" onPress={() => sendEvent('ARRIVED_AT_DELIVERY', trip.destinationAddress || trip.destinationCity)} disabled={busy} />
             <PrimaryButton label={t(language, 'confirmDelivery')} onPress={() => router.push(`/trip/delivery?tripId=${trip.id}`)} />
             <PrimaryButton label={t(language, 'capturePod')} variant="secondary" onPress={() => router.push(`/trip/pod?tripId=${trip.id}`)} />
-            <PrimaryButton label={t(language, 'requestCompletion')} variant="secondary" onPress={() => sendEvent('COMPLETION_REQUESTED', trip.destinationCity)} />
+            <PrimaryButton label={t(language, 'requestCompletion')} variant="secondary" onPress={() => sendEvent('COMPLETION_REQUESTED', trip.destinationCity)} disabled={busy} />
             <PrimaryButton label={t(language, 'reportIncident')} variant="danger" onPress={() => router.push(`/incident/new?tripId=${trip.id}`)} />
           </Card>
 
@@ -177,7 +150,9 @@ export default function TripDetailScreen() {
           </Card>
         </>
       ) : (
-        <Card><Text style={styles.meta}>Loading trip details…</Text></Card>
+        <Card><Text style={styles.meta}>{q.error ? (q.error as Error).message : t(language, 'loading')}</Text>
+          {q.error ? <PrimaryButton label={t(language, 'retry')} variant="secondary" onPress={() => void q.refetch()} /> : null}
+        </Card>
       )}
     </ScrollView>
   );
@@ -192,10 +167,6 @@ const styles = StyleSheet.create({
   secTitle: { fontSize: 15, fontWeight: '800', color: COLORS.navy, marginBottom: 6 },
   meta: { fontSize: 13, color: COLORS.textMuted, marginTop: 3 },
   instr: { fontSize: 13, color: COLORS.warning, marginTop: 6, fontWeight: '600' },
-  okBox: { backgroundColor: COLORS.successBg, padding: 10, borderRadius: 8, marginBottom: 10 },
-  okText: { color: COLORS.success, fontSize: 13, fontWeight: '600' },
-  errBox: { backgroundColor: COLORS.dangerBg, padding: 10, borderRadius: 8, marginBottom: 10 },
-  errText: { color: COLORS.danger, fontSize: 13, fontWeight: '600' },
   cnRow: { paddingVertical: 8, borderBottomWidth: 1, borderColor: COLORS.bg },
   cnTitle: { fontSize: 14, fontWeight: '700', color: COLORS.navy }
 });

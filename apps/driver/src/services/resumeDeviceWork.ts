@@ -1,5 +1,7 @@
 import { countPendingQueueItems, getAppState } from '../offline/database';
 import { runOfflineSync, uploadGps } from '../offline/syncEngine';
+import { ApiError, driverApi, renewSessionIfExpiring } from './apiClient';
+import { saveCachedResponse } from '../offline/database';
 import { useDriverStore } from '../store/useDriverStore';
 import { getTrackingStatus } from './locationService';
 
@@ -9,10 +11,26 @@ let lastAuthorizationCheck = 0;
 /** After sign-in or relaunch: show tracking that is still running and upload anything left on the device. */
 export async function resumeDeviceWork(): Promise<void> {
   const { setSyncStatus } = useDriverStore.getState();
+  await renewSessionIfExpiring();
   await refreshTracking();
   const result = await runOfflineSync(false).catch(() => null);
   setSyncStatus(await countPendingQueueItems().catch(() => 0), result?.syncedAt);
   await refreshTracking();
+  await saveForOffline().catch(() => {});
+}
+
+/** Saves what a driver needs on the road, so a trip that was never opened still works without a connection. */
+async function saveForOffline(): Promise<void> {
+  const get = async (path: string) => {
+    const data = await driverApi(path);
+    await saveCachedResponse(path, data);
+    return data;
+  };
+  await get('/driver/profile');
+  await get('/driver/dashboard');
+  const { items } = await get('/driver/trips?bucket=all');
+  const open = items.filter((trip: { status: string }) => !['COMPLETED', 'CANCELLED'].includes(trip.status)).slice(0, 5);
+  for (const trip of open) await get(`/driver/trips/${trip.id}`).catch(err => { if (err instanceof ApiError && err.isNetworkError) throw err; });
 }
 
 /**
@@ -27,5 +45,9 @@ export async function refreshTracking(): Promise<void> {
     await uploadGps(tripId, []).catch(() => {});
   }
   setTracking(await getTrackingStatus().catch(() => null));
-  setSyncStatus(await countPendingQueueItems().catch(() => 0));
+  // Sends waiting records as soon as the connection is back; each record keeps its own retry delay
+  const pending = await countPendingQueueItems().catch(() => 0);
+  const result = pending > 0 ? await runOfflineSync(false).catch(() => null) : null;
+  if (result) setSyncStatus(await countPendingQueueItems().catch(() => 0), result.deferred === 0 ? result.syncedAt : undefined);
+  else setSyncStatus(pending);
 }

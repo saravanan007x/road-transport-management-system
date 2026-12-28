@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Link, useRouter } from 'expo-router';
 import * as Device from 'expo-device';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDriverStore } from '../../src/store/useDriverStore';
 import { t } from '../../src/i18n';
 import { driverApi } from '../../src/services/apiClient';
-import { prepareDeviceForDriver } from '../../src/services/driverSession';
+import { countOtherDriversUnsent, prepareDeviceForDriver } from '../../src/services/driverSession';
 import { resumeDeviceWork } from '../../src/services/resumeDeviceWork';
 import { saveAuthToken } from '../../src/services/secureStorage';
 import { Card, Field, PrimaryButton, SafetyBanner } from '../../src/components/Ui';
@@ -20,9 +20,16 @@ export default function DriverLoginScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  function confirmDeletion(count: number): Promise<boolean> {
+    return new Promise(resolve => Alert.alert(t(language, 'switchDriverTitle'), t(language, 'switchDriverBody').replace('{count}', String(count)), [
+      { text: t(language, 'cancel'), style: 'cancel', onPress: () => resolve(false) },
+      { text: t(language, 'switchDriverConfirm'), style: 'destructive', onPress: () => resolve(true) }
+    ], { cancelable: false }));
+  }
+
   async function submit() {
     if (!identifier.trim() || !password) {
-      setError('Please enter your mobile number or email and password.');
+      setError(t(language, 'credentialsRequired'));
       return;
     }
     setBusy(true);
@@ -39,6 +46,12 @@ export default function DriverLoginScreen() {
           appVersion: '1.0.0'
         })
       }, false);
+      const unsent = await countOtherDriversUnsent(res.driver.id);
+      if (unsent > 0 && !(await confirmDeletion(unsent))) {
+        // Nothing was saved on the phone yet, so end the new session and leave the other driver's records alone
+        await driverApi('/driver/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${res.accessToken}` } }, false).catch(() => {});
+        return;
+      }
       await prepareDeviceForDriver(res.driver.id);
       await saveAuthToken(res.accessToken, res.expiresAt);
       setAuthenticated({ user: res.user, driver: res.driver, company: res.company });

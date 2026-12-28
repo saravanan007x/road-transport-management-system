@@ -1,20 +1,25 @@
 import React from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useQuery } from '@tanstack/react-query';
 import { driverApi } from '../../src/services/apiClient';
-import { Card, PrimaryButton, StatusPill } from '../../src/components/Ui';
+import { useDriverQuery } from '../../src/services/useDriverQuery';
+import { useSubmission } from '../../src/services/useSubmission';
+import { t } from '../../src/i18n';
+import { useDriverStore } from '../../src/store/useDriverStore';
+import { Card, Notices, PrimaryButton, SavedCopyNotice, StatusPill } from '../../src/components/Ui';
 import { COLORS, SPACING } from '../../src/theme';
 
 export default function DriverNotificationsScreen() {
-  const q = useQuery({ queryKey: ['driver-notifications'], queryFn: () => driverApi('/driver/notifications') });
+  const language = useDriverStore(s => s.language);
+  const { busy, err, run } = useSubmission();
+  const q = useDriverQuery('/driver/notifications');
 
   async function markRead(id: string) {
-    await driverApi(`/driver/notifications/${id}/read`, { method: 'PATCH' });
+    await run(() => driverApi(`/driver/notifications/${id}/read`, { method: 'PATCH' }));
     void q.refetch();
   }
 
   async function markAll() {
-    await driverApi('/driver/notifications/read-all', { method: 'POST' });
+    await run(() => driverApi('/driver/notifications/read-all', { method: 'POST' }));
     void q.refetch();
   }
 
@@ -24,12 +29,14 @@ export default function DriverNotificationsScreen() {
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={q.refetch} />}
     >
+      <Notices err={err || ((q.error as Error | null)?.message ?? '')} />
+      <SavedCopyNotice savedAt={q.savedAt} text={t(language, 'savedCopy')} />
       {(q.data?.unreadCount ?? 0) > 0 ? (
-        <PrimaryButton label={`Mark All Read (${q.data.unreadCount})`} variant="secondary" onPress={markAll} />
+        <PrimaryButton label={`Mark All Read (${q.data.unreadCount})`} variant="secondary" onPress={markAll} disabled={busy} />
       ) : null}
 
-      {(q.data?.items || []).length === 0 ? (
-        <Card><Text style={styles.muted}>No driver notifications right now.</Text></Card>
+      {!q.data ? null : q.data.items.length === 0 ? (
+        <Card><Text style={styles.muted}>{t(language, 'noNotifications')}</Text></Card>
       ) : (
         (q.data?.items || []).map((n: any) => (
           <Pressable key={n.id} onPress={() => !n.isRead && markRead(n.id)}>
