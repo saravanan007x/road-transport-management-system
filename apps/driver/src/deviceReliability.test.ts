@@ -13,6 +13,7 @@ const device = vi.hoisted(() => ({
   accuracy: 'fine',
   servicesOn: true,
   startFails: false,
+  starts: 0,
   task: null as null | ((arg: any) => Promise<void>)
 }));
 
@@ -59,6 +60,7 @@ vi.mock('expo-location', () => ({
   hasStartedLocationUpdatesAsync: async () => device.updatesRunning,
   startLocationUpdatesAsync: async (_name: string, options: any) => {
     if (device.startFails) throw new Error('refused');
+    device.starts++;
     device.notices.set('service', options.foregroundService.notificationTitle);
     device.updatesRunning = true;
   },
@@ -580,6 +582,20 @@ describe('Phase 9.3: records survive the road', () => {
     await app.resume.refreshTracking();
     expect(o.applied.size).toBe(1);
     expect(app.store.getState()).toMatchObject({ pendingSyncCount: 0, lastSyncAt: expect.any(String) });
+  });
+
+  it('restarts the service when the driver allows precise location during a trip', async () => {
+    const app = await launch();
+    accepts();
+    device.accuracy = 'coarse';
+    await app.loc.startAuthorizedTripTracking(TRIP);
+    const before = device.starts;
+    await app.loc.getTrackingStatus();
+    expect(device.starts).toBe(before);
+    device.accuracy = 'fine';
+    await app.loc.getTrackingStatus();
+    await app.loc.getTrackingStatus();
+    expect(device.starts).toBe(before + 1);
   });
 
   it('stores a reading once when the service and the first request deliver the same one', async () => {

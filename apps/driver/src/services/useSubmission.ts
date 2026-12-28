@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
 import { countPendingQueueItems } from '../offline/database';
 import { DriverSubmission, submitOperation, SubmitResult } from '../offline/submit';
 import { t } from '../i18n';
@@ -11,6 +12,8 @@ export function useSubmission() {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const active = useRef(false);
+  // An old result must not greet the driver when they come back to the screen
+  useFocusEffect(useCallback(() => () => { setMsg(''); setErr(''); }, []));
 
   async function run<T>(work: () => Promise<T>): Promise<T | null> {
     if (active.current) return null; // a second tap before the button is redrawn

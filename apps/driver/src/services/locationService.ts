@@ -66,6 +66,8 @@ async function stopLocationUpdates(): Promise<void> {
 // True once Android has accepted the visible location service in this process. After an app update, crash or restart the
 // phone reports the updates as registered although that service is gone, and they would end when the app is closed.
 let serviceStarted = false;
+// Android keeps giving a running service approximate positions after the driver allows precise ones
+let startedPrecise = true;
 let noticeCheckedAt = 0;
 const NOTICE_CHECK_MS = 60_000;
 
@@ -85,6 +87,7 @@ async function startLocationService(): Promise<void> {
     }
   });
   serviceStarted = true;
+  startedPrecise = (await currentPermission()).precise;
   await removeTrackingNotice();
 }
 
@@ -136,7 +139,7 @@ export async function getTrackingStatus(): Promise<TrackingStatus> {
   // A service started while location was off never receives anything, so start it again once location is back
   if (!servicesEnabled) serviceStarted = false;
   const running = async () => serviceStarted && await Location.hasStartedLocationUpdatesAsync(DRIVER_GPS_TASK_NAME).catch(() => false);
-  let restart = !(await running());
+  let restart = !(await running()) || precise !== startedPrecise;
   if (!restart && tripId && Date.now() - noticeCheckedAt >= NOTICE_CHECK_MS) {
     noticeCheckedAt = Date.now();
     restart = !(await isTrackingNoticeVisible().catch(() => true)); // starting it again shows its notification again
