@@ -57,7 +57,7 @@ There is no database migration in this phase; the server still has 10.
 
 | Build | Size | SHA-256 |
 |---|---|---|
-| Test APK (debug key), release mode | 98,385,171 bytes | `39a218b92df1fb9d802d38fc5c9684db0d27743c62b4c2acf30b92c94c10e579` |
+| Test APK (debug key), release mode | 98,385,027 bytes | `707bdbd9d2fa8c3d8a3bad8c3d9c1ac0ae681c1cdb9eb913f9ee06025bf584eb` |
 | Staging bundle (debug key) | 56,278,113 bytes | `41c28dc2d46f6954dc48da8108fa6808dc83a9a4332a4c037e4a73caf58912af` |
 
 A bundle was also signed with a temporary private key, since deleted, to prove that route.
