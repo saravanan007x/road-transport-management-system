@@ -1,21 +1,33 @@
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
+import { registerSessionExpiredHandler } from './apiClient';
 import { resolveMobileConfig } from './config';
-import { bufferGpsPoint } from '../offline/database';
+import { bufferGpsPoint, getAppState, setAppState } from '../offline/database';
 import { isAcceptableGpsAccuracy } from '../offline/syncUtils';
 import { runOfflineSync } from '../offline/syncEngine';
 
 export const DRIVER_GPS_TASK_NAME = 'WEBD3_DRIVER_ACTIVE_TRIP_GPS';
 
+// Fallback while the app runs headlessly; the root layout replaces it once the UI mounts.
+registerSessionExpiredHandler(() => void stopAuthorizedTripTracking());
+
+// Cache of the persisted value: Android can recreate the process while location updates keep running.
 let activeTrackingTripId: string | null = null;
 
+async function resolveTrackingTripId(): Promise<string | null> {
+  activeTrackingTripId ??= await getAppState('tracking_trip_id').catch(() => null);
+  return activeTrackingTripId;
+}
+
 TaskManager.defineTask(DRIVER_GPS_TASK_NAME, async ({ data, error }) => {
-  if (error || !activeTrackingTripId) return;
+  if (error) return;
+  const tripId = await resolveTrackingTripId();
+  if (!tripId) return;
   const locations = (data as { locations?: Location.LocationObject[] })?.locations || [];
   for (const loc of locations) {
     if (!isAcceptableGpsAccuracy(loc.coords.accuracy)) continue;
     await bufferGpsPoint({
-      tripId: activeTrackingTripId,
+      tripId,
       latitude: loc.coords.latitude,
       longitude: loc.coords.longitude,
       accuracyMeters: loc.coords.accuracy ?? null,
@@ -35,6 +47,7 @@ export async function startAuthorizedTripTracking(tripId: string): Promise<{ sta
   }
   const bg = await Location.requestBackgroundPermissionsAsync();
   const cfg = resolveMobileConfig();
+  await setAppState('tracking_trip_id', tripId);
   activeTrackingTripId = tripId;
 
   // Capture an immediate verified point first
@@ -76,10 +89,17 @@ export async function startAuthorizedTripTracking(tripId: string): Promise<{ sta
 
 export async function stopAuthorizedTripTracking(): Promise<void> {
   activeTrackingTripId = null;
+  await setAppState('tracking_trip_id', null).catch(() => {});
   const running = await Location.hasStartedLocationUpdatesAsync(DRIVER_GPS_TASK_NAME).catch(() => false);
   if (running) {
     await Location.stopLocationUpdatesAsync(DRIVER_GPS_TASK_NAME).catch(() => {});
   }
+}
+
+/** Trip still being tracked by the OS service, e.g. after the app process was recreated. */
+export async function getRunningTrackingTripId(): Promise<string | null> {
+  const running = await Location.hasStartedLocationUpdatesAsync(DRIVER_GPS_TASK_NAME).catch(() => false);
+  return running ? resolveTrackingTripId() : null;
 }
 
 export async function getSinglePointIfPermitted(): Promise<{ latitude: number; longitude: number; accuracyMeters: number | null } | null> {

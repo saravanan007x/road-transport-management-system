@@ -1,6 +1,6 @@
 import { ApiError, driverApi } from '../services/apiClient';
-import { getUnsyncedGpsByTrip, listQueueOperations, markGpsSynced, updateQueueItemStatus } from './database';
-import { computeBackoffMs, orderSyncOperations } from './syncUtils';
+import { GPS_BATCH_LIMIT, getUnsyncedGpsByTrip, listQueueOperations, markGpsSynced, updateQueueItemStatus } from './database';
+import { computeBackoffMs, isPermanentGpsRejection, orderSyncOperations } from './syncUtils';
 
 export interface SyncRunSummary {
   gpsUploaded: number;
@@ -11,6 +11,8 @@ export interface SyncRunSummary {
   syncedAt: string;
 }
 
+const MAX_GPS_BATCHES_PER_RUN = 20;
+
 export async function runOfflineSync(forceRetry = false): Promise<SyncRunSummary> {
   let gpsUploaded = 0;
   let applied = 0;
@@ -19,23 +21,33 @@ export async function runOfflineSync(forceRetry = false): Promise<SyncRunSummary
   let deferred = 0;
 
   // 1. Flush buffered GPS observations first per trip
-  const gpsMap = await getUnsyncedGpsByTrip();
-  for (const [tripId, points] of gpsMap.entries()) {
-    try {
-      await driverApi(`/driver/trips/${tripId}/locations/batch`, {
-        method: 'POST',
-        body: JSON.stringify({ points })
-      });
-      await markGpsSynced(points.map(p => p.clientEventId));
-      gpsUploaded += points.length;
-    } catch (err) {
-      if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 429) {
-        // Trip ended or assignment revoked — stop retrying stale GPS buffer for this trip
+  // Keep going while full batches succeed, so a long offline backlog drains in one run.
+  for (let batch = 0; batch < MAX_GPS_BATCHES_PER_RUN; batch++) {
+    const gpsMap = await getUnsyncedGpsByTrip();
+    let batchSize = 0;
+    for (const [tripId, points] of gpsMap.entries()) {
+      batchSize += points.length;
+      try {
+        await driverApi(`/driver/trips/${tripId}/locations/batch`, {
+          method: 'POST',
+          body: JSON.stringify({ points })
+        });
         await markGpsSynced(points.map(p => p.clientEventId));
-      } else {
-        deferred += points.length;
+        gpsUploaded += points.length;
+      } catch (err) {
+        if (err instanceof ApiError && isPermanentGpsRejection(err.status)) {
+          // Trip ended or assignment revoked — stop retrying stale GPS buffer for this trip
+          await markGpsSynced(points.map(p => p.clientEventId));
+        } else {
+          deferred += points.length;
+          if (err instanceof ApiError && err.status === 401) {
+            // Signed out: nothing else can upload, so leave the queue untouched for the next sign-in
+            return { gpsUploaded, applied, duplicates, conflicts, deferred, syncedAt: new Date().toISOString() };
+          }
+        }
       }
     }
+    if (deferred > 0 || batchSize < GPS_BATCH_LIMIT) break;
   }
 
   // 2. Flush structured operational queue in safe parent-before-child dependency order

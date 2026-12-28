@@ -1,12 +1,13 @@
 import * as SQLite from 'expo-sqlite';
 import { QueuedOperation, SyncItemStatus, SyncOperationType, createClientUuid } from './syncUtils';
 
-let dbInstance: SQLite.SQLiteDatabase | null = null;
+let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
-export async function getOfflineDb(): Promise<SQLite.SQLiteDatabase> {
-  if (!dbInstance) {
-    dbInstance = await SQLite.openDatabaseAsync('webd3_driver_offline.db');
-    await dbInstance.execAsync(`
+export const GPS_BATCH_LIMIT = 100;
+
+async function openOfflineDb(): Promise<SQLite.SQLiteDatabase> {
+  const db = await SQLite.openDatabaseAsync('webd3_driver_offline.db');
+  await db.execAsync(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS cached_trips (
         trip_id TEXT PRIMARY KEY NOT NULL,
@@ -38,9 +39,37 @@ export async function getOfflineDb(): Promise<SQLite.SQLiteDatabase> {
         is_offline_buffered INTEGER NOT NULL DEFAULT 0,
         synced INTEGER NOT NULL DEFAULT 0
       );
+      CREATE TABLE IF NOT EXISTS app_state (
+        key TEXT PRIMARY KEY NOT NULL,
+        value TEXT NOT NULL
+      );
     `);
+  return db;
+}
+
+// Share one promise so the background GPS task and the UI never see a half-initialised schema.
+export function getOfflineDb(): Promise<SQLite.SQLiteDatabase> {
+  if (!dbPromise) {
+    dbPromise = openOfflineDb().catch(err => {
+      dbPromise = null;
+      throw err;
+    });
   }
-  return dbInstance;
+  return dbPromise;
+}
+
+export type AppStateKey = 'owner_driver_id' | 'tracking_trip_id';
+
+export async function getAppState(key: AppStateKey): Promise<string | null> {
+  const db = await getOfflineDb();
+  const row = await db.getFirstAsync<{ value: string }>(`SELECT value FROM app_state WHERE key = ?`, [key]);
+  return row?.value ?? null;
+}
+
+export async function setAppState(key: AppStateKey, value: string | null): Promise<void> {
+  const db = await getOfflineDb();
+  if (value === null) await db.runAsync(`DELETE FROM app_state WHERE key = ?`, [key]);
+  else await db.runAsync(`INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)`, [key, value]);
 }
 
 export async function cacheTripsForDriver(driverId: string, trips: Array<{ id: string } & Record<string, any>>): Promise<void> {
@@ -136,7 +165,7 @@ export async function bufferGpsPoint(pt: {
 
 export async function getUnsyncedGpsByTrip(): Promise<Map<string, any[]>> {
   const db = await getOfflineDb();
-  const rows = await db.getAllAsync<any>(`SELECT * FROM gps_buffer WHERE synced = 0 ORDER BY recorded_at ASC LIMIT 100`);
+  const rows = await db.getAllAsync<any>(`SELECT * FROM gps_buffer WHERE synced = 0 ORDER BY recorded_at ASC LIMIT ${GPS_BATCH_LIMIT}`);
   const grouped = new Map<string, any[]>();
   for (const r of rows) {
     const list = grouped.get(r.trip_id) || [];
@@ -172,5 +201,16 @@ export async function wipeAllOfflineDriverData(): Promise<void> {
     DELETE FROM cached_trips;
     DELETE FROM sync_queue;
     DELETE FROM gps_buffer;
+    DELETE FROM app_state;
+  `);
+}
+
+/** Removes everything except work the server has not accepted yet, and its owner. */
+export async function clearSyncedAndCachedData(): Promise<void> {
+  const db = await getOfflineDb();
+  await db.execAsync(`
+    DELETE FROM cached_trips;
+    DELETE FROM sync_queue WHERE status IN ('APPLIED', 'DUPLICATE');
+    DELETE FROM gps_buffer WHERE synced = 1;
   `);
 }

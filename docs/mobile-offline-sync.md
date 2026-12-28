@@ -7,8 +7,9 @@ The mobile app maintains a WAL-mode SQLite database (`webd3_driver_offline.db`) 
 | Table | Purpose | Retention & Cleanup |
 |---|---|---|
 | `cached_trips` | Latest server snapshot of the authenticated driver's trips for offline viewing | Wiped immediately on logout, session revocation, or user switch |
-| `sync_queue` | Durable outbound queue with client-generated UUID (`client_operation_id`), `operation_type`, `trip_id`, `payload_json`, `status`, `retry_count`, `next_retry_at`, `last_error`, `device_timestamp` | Preserved across app restarts; wiped on logout/account switch |
-| `gps_buffer` | Local queue of authorized active-trip GPS points (`client_event_id`, lat/lng, accuracy, speed, heading, `recorded_at`, `is_offline_buffered`) | Marked `synced = 1` upon server acceptance; wiped on logout |
+| `sync_queue` | Durable outbound queue with client-generated UUID (`client_operation_id`), `operation_type`, `trip_id`, `payload_json`, `status`, `retry_count`, `next_retry_at`, `last_error`, `device_timestamp` | Preserved across app restarts and session expiry (for the same driver); wiped on logout/account switch |
+| `gps_buffer` | Local queue of authorized active-trip GPS points (`client_event_id`, lat/lng, accuracy, speed, heading, `recorded_at`, `is_offline_buffered`) | Marked `synced = 1` upon server acceptance; unsynced points survive session expiry for the same driver; wiped on logout/account switch |
+| `app_state` | Owner driver ID and the trip currently being tracked, so tracking survives Android recreating the app process | Tracked trip cleared when tracking stops; wiped on logout/account switch |
 
 Authentication tokens are **never** stored in SQLite; they live exclusively in Android Keystore via `expo-secure-store`.
 
@@ -20,7 +21,8 @@ When connectivity returns or the driver taps **Sync Pending Queue Now** in the S
 
 1. **GPS Batch Flush**: Unsynced `gps_buffer` rows are grouped per `tripId` and posted to `POST /api/driver/trips/:id/locations/batch`.
    - Duplicate `clientEventId` values are safely deduplicated by PostgreSQL unique constraint `(companyId, driverId, clientEventId)`.
-   - If the server returns `4xx` (trip completed or assignment revoked), buffered points for that trip are retired cleanly so the device does not retry indefinitely.
+   - If the server returns `400`, `404`, `409`, `410` or `422` (trip completed or assignment revoked), buffered points for that trip are retired cleanly so the device does not retry indefinitely.
+   - Any other failure (`401`, `403`, `408`, `429`, `5xx`, no network) keeps the points for a later attempt.
 2. **Operational Queue Flush**: Eligible `PENDING` / `FAILED` items in `sync_queue` are sorted by strict dependency priority (`orderSyncOperations`):
    `TRIP_ACKNOWLEDGE` → `LOADING_ACK` → `TRIP_EVENT` → `LOCATION_BATCH` → `DELIVERY_SUBMIT` → `EXPENSE_SUBMIT` → `ADVANCE_REQUEST` → `INCIDENT_REPORT`
    and posted to `POST /api/driver/sync/batch`.

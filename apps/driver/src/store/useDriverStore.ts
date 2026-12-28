@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { LanguageCode } from '../i18n/translations';
 import { clearAuthToken } from '../services/secureStorage';
 import { wipeAllOfflineDriverData } from '../offline/database';
+import { retainUnsyncedAfterExpiry } from '../services/driverSession';
 import { stopAuthorizedTripTracking } from '../services/locationService';
 
 export interface DriverSessionProfile {
@@ -24,7 +25,7 @@ interface DriverStoreState {
   setLanguage: (lang: LanguageCode) => void;
   setTrackingTripId: (tripId: string | null) => void;
   setSyncStatus: (pendingCount: number, lastSyncAt?: string | null) => void;
-  clearSession: (notice?: string | null) => Promise<void>;
+  clearSession: (notice?: string | null, options?: { keepUnsynced?: boolean }) => Promise<void>;
 }
 
 export const useDriverStore = create<DriverStoreState>(set => ({
@@ -49,10 +50,10 @@ export const useDriverStore = create<DriverStoreState>(set => ({
     pendingSyncCount,
     lastSyncAt: lastSyncAt !== undefined ? lastSyncAt : state.lastSyncAt
   })),
-  clearSession: async (notice = null) => {
+  clearSession: async (notice = null, options = {}) => {
     await stopAuthorizedTripTracking().catch(() => {});
     await clearAuthToken().catch(() => {});
-    await wipeAllOfflineDriverData().catch(() => {});
+    await (options.keepUnsynced ? retainUnsyncedAfterExpiry() : wipeAllOfflineDriverData()).catch(() => {});
     set({
       authenticated: false,
       profile: null,

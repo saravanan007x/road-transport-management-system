@@ -19,6 +19,7 @@ export function registerSessionExpiredHandler(fn: SessionExpiredListener) {
   onSessionExpired = fn;
 }
 
+/** Returns null only when the server refuses the session; throws if the refresh could not be completed. */
 async function tryRefreshToken(baseUrl: string, currentToken: string): Promise<string | null> {
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
@@ -26,16 +27,17 @@ async function tryRefreshToken(baseUrl: string, currentToken: string): Promise<s
         const res = await fetch(`${baseUrl}/driver/auth/refresh`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${currentToken}`, 'Content-Type': 'application/json' }
+        }).catch(() => {
+          throw new ApiError(0, 'Network unavailable. Action can be queued offline.', true);
         });
-        if (!res.ok) return null;
-        const data = await res.json();
+        if (res.status === 401 || res.status === 403) return null;
+        if (!res.ok) throw new ApiError(res.status, `Session refresh failed (${res.status})`);
+        const data = await res.json().catch(() => null);
         if (data?.accessToken && data?.expiresAt) {
           await saveAuthToken(data.accessToken, data.expiresAt);
           return data.accessToken as string;
         }
-        return null;
-      } catch {
-        return null;
+        throw new ApiError(0, 'Session refresh returned an unreadable response.', true);
       } finally {
         refreshInFlight = null;
       }
@@ -49,6 +51,7 @@ export async function driverApi<T = any>(path: string, options: RequestInit = {}
   let token: string | null = null;
   if (authRequired) {
     token = (await loadAuthToken()).token;
+    if (!token) throw new ApiError(401, 'Please sign in again.');
   }
 
   const doFetch = async (bearer: string | null) => {

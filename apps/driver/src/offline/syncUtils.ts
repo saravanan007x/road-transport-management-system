@@ -39,6 +39,14 @@ export function createClientUuid(): string {
   return `${hex()}${hex()}-${hex()}-4${hex().slice(1)}-${((8 + Math.floor(Math.random() * 4)).toString(16))}${hex().slice(1)}-${hex()}${hex()}${hex()}`;
 }
 
+/**
+ * Only responses that say the trip itself will never accept these points may retire them.
+ * Auth (401/403), throttling and timeouts are about the request, so the points must be kept.
+ */
+export function isPermanentGpsRejection(httpStatus: number): boolean {
+  return [400, 404, 409, 410, 422].includes(httpStatus);
+}
+
 export function computeBackoffMs(retryCount: number): number {
   const clamped = Math.max(1, Math.min(retryCount, 6));
   // 15s, 30s, 60s, 120s, 240s, 480s

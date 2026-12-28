@@ -6,6 +6,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDriverStore } from '../../src/store/useDriverStore';
 import { t } from '../../src/i18n';
 import { driverApi } from '../../src/services/apiClient';
+import { prepareDeviceForDriver } from '../../src/services/driverSession';
+import { resumeDeviceWork } from '../../src/services/resumeDeviceWork';
 import { saveAuthToken } from '../../src/services/secureStorage';
 import { Card, Field, PrimaryButton, SafetyBanner } from '../../src/components/Ui';
 import { COLORS, SPACING } from '../../src/theme';
@@ -37,8 +39,10 @@ export default function DriverLoginScreen() {
           appVersion: '1.0.0'
         })
       }, false);
+      await prepareDeviceForDriver(res.driver.id);
       await saveAuthToken(res.accessToken, res.expiresAt);
       setAuthenticated({ user: res.user, driver: res.driver, company: res.company });
+      void resumeDeviceWork();
       router.replace('/(tabs)');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in failed');

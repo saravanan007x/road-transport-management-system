@@ -7,7 +7,8 @@ import { StatusBar } from 'expo-status-bar';
 import { useDriverStore } from '../src/store/useDriverStore';
 import { getBiometricPreference, loadAuthToken, promptBiometricUnlock } from '../src/services/secureStorage';
 import { driverApi, registerSessionExpiredHandler } from '../src/services/apiClient';
-import { countPendingQueueItems } from '../src/offline/database';
+import { prepareDeviceForDriver } from '../src/services/driverSession';
+import { resumeDeviceWork } from '../src/services/resumeDeviceWork';
 import { COLORS } from '../src/theme';
 
 const queryClient = new QueryClient({
@@ -16,11 +17,11 @@ const queryClient = new QueryClient({
 
 export default function RootLayout() {
   const router = useRouter();
-  const { ready, setReady, setAuthenticated, setSyncStatus, clearSession } = useDriverStore();
+  const { ready, setReady, setAuthenticated, clearSession } = useDriverStore();
 
   useEffect(() => {
     registerSessionExpiredHandler(() => {
-      void clearSession('Your session expired or was revoked by your transport office. Please sign in again.');
+      void clearSession('Your session expired or was revoked by your transport office. Please sign in again.', { keepUnsynced: true });
       router.replace('/(auth)/login');
     });
 
@@ -37,13 +38,13 @@ export default function RootLayout() {
             }
           }
           const prof = await driverApi('/driver/profile');
+          await prepareDeviceForDriver(prof.driver.id, true);
           setAuthenticated({
             user: prof.user,
             driver: prof.driver,
             company: prof.company
           });
-          const pending = await countPendingQueueItems().catch(() => 0);
-          setSyncStatus(pending);
+          void resumeDeviceWork();
         }
       } catch {
         // Keep unauthenticated if token invalid or offline without session
