@@ -316,7 +316,11 @@ describe('tracking state reflects what the device can prove', () => {
     expect(await status()).toMatchObject({ state: 'INTERRUPTED', issue: 'LOCATION_OFF' });
     device.servicesOn = true;
     device.updatesRunning = false;
+    device.startFails = true;
     expect(await status()).toMatchObject({ state: 'INTERRUPTED', issue: 'SERVICE_STOPPED' });
+    device.startFails = false;
+    await status();
+    expect(device.updatesRunning).toBe(true);
   });
 
   it('reports offline recording until the points are uploaded', async () => {
@@ -523,6 +527,18 @@ describe('Phase 9.3: records survive the road', () => {
     await app.session.prepareDeviceForDriver('someone-else');
     offline();
     await expect(app.query.loadWithSavedCopy('/x')).rejects.toThrow();
+  });
+
+  it('starts the location service again after an app update, and does not call itself active when Android refuses', async () => {
+    let app = await launch();
+    accepts();
+    await app.loc.startAuthorizedTripTracking(TRIP);
+    await deliver(fix(Date.now() + 1000));
+    app = await launch(); // new process: updates are still registered, but the visible service is gone
+    device.startFails = true;
+    expect(await app.loc.getTrackingStatus()).toMatchObject({ state: 'INTERRUPTED', issue: 'SERVICE_STOPPED' });
+    device.startFails = false;
+    expect(await app.loc.getTrackingStatus()).toMatchObject({ state: 'ACTIVE_BACKGROUND' });
   });
 
   it('stores a reading once when the service and the first request deliver the same one', async () => {

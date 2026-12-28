@@ -55,8 +55,31 @@ TaskManager.defineTask(DRIVER_GPS_TASK_NAME, async ({ data, error }) => {
 });
 
 async function stopLocationUpdates(): Promise<void> {
+  serviceStarted = false;
   // Rejects when nothing is registered, which is the wanted outcome
   await Location.stopLocationUpdatesAsync(DRIVER_GPS_TASK_NAME).catch(() => {});
+}
+
+// True once Android has accepted the visible location service in this process. After an app update, crash or restart the
+// phone reports the updates as registered although that service is gone, and they would end when the app is closed.
+let serviceStarted = false;
+
+/** Android allows this only while the app is on screen, and rejects otherwise. */
+async function startLocationService(): Promise<void> {
+  const cfg = resolveMobileConfig();
+  await Location.startLocationUpdatesAsync(DRIVER_GPS_TASK_NAME, {
+    // Balanced uses Wi-Fi and cell towers, measured at 100 m on a real phone: too coarse to follow a truck
+    accuracy: Location.Accuracy.High,
+    timeInterval: cfg.gpsIntervalMs,
+    distanceInterval: cfg.gpsDistanceMeters,
+    showsBackgroundLocationIndicator: true,
+    foregroundService: {
+      notificationTitle: 'Web D3 Trip Tracking Active',
+      notificationBody: 'Sharing location for your assigned active trip. Tap to open Web D3 Driver.',
+      notificationColor: '#0B1F3A'
+    }
+  });
+  serviceStarted = true;
 }
 
 export async function startAuthorizedTripTracking(tripId: string): Promise<{ started: boolean; error?: 'PERMISSION' | 'LOCATION_OFF' | 'SERVICE' }> {
@@ -67,30 +90,18 @@ export async function startAuthorizedTripTracking(tripId: string): Promise<{ sta
   // Android 13 hides the "tracking active" notification without this; tracking itself does not depend on it
   await Notifications.requestPermissionsAsync().catch(() => null);
 
-  const cfg = resolveMobileConfig();
   await setAppState('tracking_started_at', String(Date.now()));
   await setAppState('tracking_last_fix_at', null);
   await setAppState('tracking_stop_reason', null);
   await setAppState('tracking_trip_id', tripId);
   try {
-    await Location.startLocationUpdatesAsync(DRIVER_GPS_TASK_NAME, {
-      // Balanced uses Wi-Fi and cell towers, measured at 100 m on a real phone: too coarse to follow a truck
-      accuracy: Location.Accuracy.High,
-      timeInterval: cfg.gpsIntervalMs,
-      distanceInterval: cfg.gpsDistanceMeters,
-      showsBackgroundLocationIndicator: true,
-      foregroundService: {
-        notificationTitle: 'Web D3 Trip Tracking Active',
-        notificationBody: 'Sharing location for your assigned active trip. Tap to open Web D3 Driver.',
-        notificationColor: '#0B1F3A'
-      }
-    });
+    await startLocationService();
   } catch {
     await setAppState('tracking_trip_id', null);
     return { started: false, error: 'SERVICE' };
   }
 
-  const current = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null);
+  const current = await positionWithin(SINGLE_POINT_WAIT_MS);
   if (current) await recordLocations([current], 200).catch(() => {});
   return { started: true };
 }
@@ -110,17 +121,22 @@ async function currentPermission(): Promise<{ permission: LocationPermission; pr
   return { permission: bg?.status === 'granted' ? 'BACKGROUND' : 'FOREGROUND', precise: fg.android?.accuracy !== 'coarse' };
 }
 
-/** What the device can prove right now. Also ends tracking when the driver has withdrawn the permission. */
+/** What the device can prove right now. Ends tracking when the permission was withdrawn, and restores a lost service. Call it only from the visible app. */
 export async function getTrackingStatus(): Promise<TrackingStatus> {
   const { permission, precise } = await currentPermission();
   if (permission === 'NONE' && await getAppState('tracking_trip_id')) await stopAuthorizedTripTracking('PERMISSION_WITHDRAWN');
   const tripId = await getAppState('tracking_trip_id');
+  const servicesEnabled = await Location.hasServicesEnabledAsync().catch(() => false);
+  // A service started while location was off never receives anything, so start it again once location is back
+  if (!servicesEnabled) serviceStarted = false;
+  const running = async () => serviceStarted && await Location.hasStartedLocationUpdatesAsync(DRIVER_GPS_TASK_NAME).catch(() => false);
+  if (tripId && servicesEnabled && !(await running())) await startLocationService().catch(() => { serviceStarted = false; });
   return deriveTrackingStatus({
     tripId,
     permission,
     preciseLocation: precise,
-    servicesEnabled: await Location.hasServicesEnabledAsync().catch(() => false),
-    taskRunning: await Location.hasStartedLocationUpdatesAsync(DRIVER_GPS_TASK_NAME).catch(() => false),
+    servicesEnabled,
+    taskRunning: await running(),
     lastFixAt: Number(await getAppState('tracking_last_fix_at')) || null,
     pendingPoints: tripId ? await countUnsyncedGps(tripId) : 0,
     uploadFailed: await getAppState('gps_upload_failed') === '1',
@@ -130,16 +146,21 @@ export async function getTrackingStatus(): Promise<TrackingStatus> {
 
 const SINGLE_POINT_WAIT_MS = 8_000;
 
+async function positionWithin(waitMs: number): Promise<Location.LocationObject | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const position = await Promise.race([
+    Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }).catch(() => null),
+    new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), waitMs); })
+  ]);
+  clearTimeout(timer);
+  return position;
+}
+
 /** Best effort: indoors a position may never come, and a missing one must not hold up what the driver is reporting. */
 export async function getSinglePointIfPermitted(): Promise<{ latitude: number; longitude: number; accuracyMeters: number | null } | null> {
   const perm = await Location.getForegroundPermissionsAsync();
   if (perm.status !== 'granted') return null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const pos = await Promise.race([
-    Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null),
-    new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), SINGLE_POINT_WAIT_MS); })
-  ]);
-  clearTimeout(timer);
+  const pos = await positionWithin(SINGLE_POINT_WAIT_MS);
   if (!pos) return null;
   return { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracyMeters: pos.coords.accuracy ?? null };
 }
