@@ -85,7 +85,7 @@ test('Phase 8 Customer Portal: complete responsive E2E workflow across desktop, 
   await page.getByLabel('Subject *').fill('Confirm pickup slot');
   await page.getByLabel('Message *').fill('Please confirm truck arrival before 10 AM.');
   await page.getByRole('button', { name: 'Submit Ticket' }).click();
-  await expect(page.getByText('Confirm pickup slot')).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Confirm pickup slot' })).toBeVisible();
 
   // 7. Tablet & Mobile responsive check + Tamil language switch
   await page.setViewportSize({ width: 768, height: 1024 });

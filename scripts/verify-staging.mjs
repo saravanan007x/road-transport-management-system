@@ -342,6 +342,16 @@ async function main() {
   assert.equal(tb.json.isBalanced, true, 'Trial balance must be balanced');
   assert.equal(tb.json.totalDebit, tb.json.totalCredit);
 
+  // 4h. Completing the trip ends tracking authorization, and frees the vehicle so this script can run again
+  assertStatus(await req(`${ADMIN_ORIGIN}/api/trips/${trip.json.id}/complete`, { method: 'POST', headers: adminHeaders, body: '{}' }), 201, 'Complete trip');
+  const afterTrip = await req(`${ADMIN_ORIGIN}/api/driver/trips/${trip.json.id}/locations/batch`, {
+    method: 'POST', headers: stgDrvHeaders,
+    body: JSON.stringify({ points: [{ clientEventId: `stg-late-${suffix}`, latitude: 10.5, longitude: 77.5, accuracyMeters: 10, recordedAt: new Date(Date.now() + 1000).toISOString() }] })
+  });
+  assertStatus(afterTrip, 201, 'GPS after completion is answered');
+  assert.equal(afterTrip.json.trackingAllowed, false, 'Tracking must end with the trip');
+  assert.equal(afterTrip.json.rejected?.[0]?.reason, 'OUTSIDE_TRIP', 'Movement after completion must be refused');
+
   results.crossAppLifecycle = {
     status: 'PASS',
     enquiry: enq.json.enquiryNumber,
