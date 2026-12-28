@@ -1,4 +1,5 @@
 import * as Location from 'expo-location';
+import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
 import { registerSessionExpiredHandler } from './apiClient';
 import { resolveMobileConfig } from './config';
@@ -30,7 +31,8 @@ async function recordLocations(locations: Location.LocationObject[], maxAccuracy
   let lastFixAt = Number(await getAppState('tracking_last_fix_at')) || 0;
   for (const loc of locations) {
     // Android may first hand over a cached position from before the driver started sharing
-    if (loc.timestamp < startedAt || !isAcceptableGpsAccuracy(loc.coords.accuracy, maxAccuracy)) continue;
+    // and the first position arrives both from the service and from the direct request below
+    if (loc.timestamp < startedAt || loc.timestamp === lastFixAt || !isAcceptableGpsAccuracy(loc.coords.accuracy, maxAccuracy)) continue;
     await bufferGpsPoint({
       tripId,
       latitude: loc.coords.latitude,
@@ -62,6 +64,8 @@ export async function startAuthorizedTripTracking(tripId: string): Promise<{ sta
   if (!(await Location.hasServicesEnabledAsync())) return { started: false, error: 'LOCATION_OFF' };
   // Optional: without it Android still allows a visible foreground service started here, reported as foreground only
   await Location.requestBackgroundPermissionsAsync().catch(() => null);
+  // Android 13 hides the "tracking active" notification without this; tracking itself does not depend on it
+  await Notifications.requestPermissionsAsync().catch(() => null);
 
   const cfg = resolveMobileConfig();
   await setAppState('tracking_started_at', String(Date.now()));
@@ -70,7 +74,8 @@ export async function startAuthorizedTripTracking(tripId: string): Promise<{ sta
   await setAppState('tracking_trip_id', tripId);
   try {
     await Location.startLocationUpdatesAsync(DRIVER_GPS_TASK_NAME, {
-      accuracy: Location.Accuracy.Balanced,
+      // Balanced uses Wi-Fi and cell towers, measured at 100 m on a real phone: too coarse to follow a truck
+      accuracy: Location.Accuracy.High,
       timeInterval: cfg.gpsIntervalMs,
       distanceInterval: cfg.gpsDistanceMeters,
       showsBackgroundLocationIndicator: true,

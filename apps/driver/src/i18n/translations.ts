@@ -200,7 +200,10 @@ export const TRANSLATIONS: Record<LanguageCode, Record<string, string>> = {
     gpsBatterySettings: 'Open Battery Settings',
     removeRefusedTitle: 'Remove this record?',
     removeRefusedBody: 'The office did not accept it. It will be deleted from this phone permanently.',
-    removeRefused: 'Remove from Phone'
+    removeRefused: 'Remove from Phone',
+    showPassword: 'Show Password',
+    hidePassword: 'Hide Password',
+    assignmentAccepted: 'You have accepted this trip.'
   },
   ta: {
     appName: 'Web D3 ஓட்டுநர்',
@@ -401,6 +404,9 @@ export const TRANSLATIONS: Record<LanguageCode, Record<string, string>> = {
     gpsBatterySettings: 'பேட்டரி அமைப்புகளைத் திறக்கவும்',
     removeRefusedTitle: 'இந்தப் பதிவை நீக்கவா?',
     removeRefusedBody: 'அலுவலகம் இதை ஏற்கவில்லை. இது இந்தத் தொலைபேசியிலிருந்து நிரந்தரமாக நீக்கப்படும்.',
-    removeRefused: 'தொலைபேசியிலிருந்து நீக்கவும்'
+    removeRefused: 'தொலைபேசியிலிருந்து நீக்கவும்',
+    showPassword: 'கடவுச்சொல்லைக் காட்டு',
+    hidePassword: 'கடவுச்சொல்லை மறை',
+    assignmentAccepted: 'இந்தப் பயணத்தை ஏற்றுக்கொண்டீர்கள்.'
   }
 };

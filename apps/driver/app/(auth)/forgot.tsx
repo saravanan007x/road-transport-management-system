@@ -50,7 +50,7 @@ export default function ForgotPasswordScreen() {
           ) : (
             <>
               <Field label={t(language, 'resetTokenLabel')} value={token} onChangeText={setToken} autoCapitalize="none" />
-              <Field label={t(language, 'newPasswordLabel')} value={password} onChangeText={setPassword} secureTextEntry />
+              <Field label={t(language, 'newPasswordLabel')} value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" revealLabels={{ show: t(language, 'showPassword'), hide: t(language, 'hidePassword') }} />
               <PrimaryButton label={t(language, 'completeResetButton')} onPress={completeReset} />
             </>
           )}

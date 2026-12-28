@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { COLORS, RADIUS, SPACING, TOUCH_MIN_HEIGHT } from '../theme';
 
@@ -64,11 +64,17 @@ export function PrimaryButton({ label, onPress, disabled, variant = 'primary' }:
   );
 }
 
-export function Field({ label, ...props }: { label: string } & TextInputProps) {
+export function Field({ label, revealLabels, ...props }: { label: string; revealLabels?: { show: string; hide: string } } & TextInputProps) {
+  const [revealed, setRevealed] = useState(false);
   return (
     <View style={styles.fieldWrap}>
       <Text style={styles.fieldLabel}>{label}</Text>
-      <TextInput accessibilityLabel={label} placeholderTextColor={COLORS.textLight} style={styles.input} {...props} />
+      <TextInput accessibilityLabel={label} placeholderTextColor={COLORS.textLight} style={styles.input} {...props} secureTextEntry={props.secureTextEntry && !revealed} />
+      {revealLabels ? (
+        <Pressable onPress={() => setRevealed(v => !v)} accessibilityRole="button" hitSlop={8} style={styles.reveal}>
+          <Text style={styles.revealText}>{revealed ? revealLabels.hide : revealLabels.show}</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -105,6 +111,8 @@ const styles = StyleSheet.create({
   notice: { padding: 10, borderRadius: 8, marginBottom: 10 },
   noticeText: { fontSize: 13, fontWeight: '600' },
   fieldWrap: { marginBottom: SPACING.md },
+  reveal: { alignSelf: 'flex-end', paddingVertical: 8 },
+  revealText: { fontSize: 13, fontWeight: '700', color: COLORS.blue },
   fieldLabel: { fontSize: 13, fontWeight: '600', color: COLORS.text, marginBottom: 6 },
   input: {
     minHeight: TOUCH_MIN_HEIGHT,

@@ -41,7 +41,7 @@ export default function ActivateDriverScreen() {
           {ok ? <View style={styles.okBox}><Text style={styles.okText}>{ok}</Text></View> : null}
           {error ? <View style={styles.errBox}><Text style={styles.errText}>{error}</Text></View> : null}
           <Field label={t(language, 'activationTokenLabel')} value={token} onChangeText={setToken} autoCapitalize="none" />
-          <Field label={t(language, 'newPasswordLabel')} value={password} onChangeText={setPassword} secureTextEntry />
+          <Field label={t(language, 'newPasswordLabel')} value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" revealLabels={{ show: t(language, 'showPassword'), hide: t(language, 'hidePassword') }} />
           <PrimaryButton label={busy ? '...' : t(language, 'activateButton')} onPress={submit} disabled={busy} />
           <PrimaryButton label={t(language, 'signInButton')} variant="secondary" onPress={() => router.replace('/(auth)/login')} />
         </Card>

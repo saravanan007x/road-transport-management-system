@@ -107,6 +107,8 @@ export default function DriverLoginScreen() {
               value={password}
               onChangeText={setPassword}
               secureTextEntry
+              autoCapitalize="none"
+              revealLabels={{ show: t(language, 'showPassword'), hide: t(language, 'hidePassword') }}
               placeholder="••••••••••••"
             />
             <PrimaryButton label={busy ? '...' : t(language, 'signInButton')} onPress={submit} disabled={busy} />

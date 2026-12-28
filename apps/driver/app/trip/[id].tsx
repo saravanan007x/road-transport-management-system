@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useDriverStore } from '../../src/store/useDriverStore';
 import { t } from '../../src/i18n';
@@ -23,6 +23,7 @@ export default function TripDetailScreen() {
 
   const trip = q.data;
   const isTrackingThis = tracking?.tripId === id;
+  const accepted = trip?.acknowledgements?.[0]?.status === 'ACCEPTED';
   const needsRestart = tracking?.state === 'INTERRUPTED' && tracking.issue === 'SERVICE_STOPPED';
 
   async function sendAck(status: 'ACKNOWLEDGED' | 'ACCEPTED' | 'REJECTED') {
@@ -71,7 +72,7 @@ export default function TripDetailScreen() {
   }
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => void q.refetch()} />}>
       <SafetyBanner text={t(language, 'safetyBanner')} />
       <Notices msg={msg} err={err} />
       <SavedCopyNotice savedAt={q.savedAt} text={t(language, 'savedCopy')} />
@@ -94,8 +95,10 @@ export default function TripDetailScreen() {
           {['PLANNED', 'VEHICLE_ALLOCATED'].includes(trip.status) ? (
             <Card>
               <Text style={styles.secTitle}>Assignment Response</Text>
+              {accepted ? <Text style={styles.accepted}>{t(language, 'assignmentAccepted')}</Text> : <>
               <PrimaryButton label={t(language, 'acceptTrip')} onPress={() => sendAck('ACCEPTED')} disabled={busy} />
               <PrimaryButton label={t(language, 'acknowledgeTrip')} variant="secondary" onPress={() => sendAck('ACKNOWLEDGED')} disabled={busy} />
+              </>}
               {!showReject ? (
                 <PrimaryButton label={t(language, 'rejectTrip')} variant="danger" onPress={() => setShowReject(true)} />
               ) : (
@@ -166,6 +169,7 @@ const styles = StyleSheet.create({
   route: { fontSize: 15, fontWeight: '700', color: COLORS.text, marginTop: 4 },
   secTitle: { fontSize: 15, fontWeight: '800', color: COLORS.navy, marginBottom: 6 },
   meta: { fontSize: 13, color: COLORS.textMuted, marginTop: 3 },
+  accepted: { fontSize: 14, fontWeight: '700', color: COLORS.success, marginBottom: 6 },
   instr: { fontSize: 13, color: COLORS.warning, marginTop: 6, fontWeight: '600' },
   cnRow: { paddingVertical: 8, borderBottomWidth: 1, borderColor: COLORS.bg },
   cnTitle: { fontSize: 14, fontWeight: '700', color: COLORS.navy }

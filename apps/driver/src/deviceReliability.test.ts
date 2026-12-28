@@ -36,10 +36,11 @@ vi.mock('expo-file-system', () => ({
   copyAsync: async ({ from, to }: { from: string; to: string }) => { device.files.set(to, device.files.get(from)!); },
   deleteAsync: async (uri: string) => { for (const f of [...device.files.keys()]) if (f.startsWith(uri)) device.files.delete(f); }
 }));
+vi.mock('expo-notifications', () => ({ requestPermissionsAsync: async () => ({ granted: true }) }));
 vi.mock('expo-local-authentication', () => ({}));
 vi.mock('expo-task-manager', () => ({ defineTask: (_name: string, fn: any) => { device.task = fn; } }));
 vi.mock('expo-location', () => ({
-  Accuracy: { Balanced: 3 },
+  Accuracy: { Balanced: 3, High: 4 },
   requestForegroundPermissionsAsync: async () => ({ status: device.foreground }),
   requestBackgroundPermissionsAsync: async () => ({ status: device.background }),
   getForegroundPermissionsAsync: async () => ({ status: device.foreground, android: { accuracy: device.accuracy } }),
@@ -522,6 +523,16 @@ describe('Phase 9.3: records survive the road', () => {
     await app.session.prepareDeviceForDriver('someone-else');
     offline();
     await expect(app.query.loadWithSavedCopy('/x')).rejects.toThrow();
+  });
+
+  it('stores a reading once when the service and the first request deliver the same one', async () => {
+    const app = await launch();
+    offline();
+    await app.loc.startAuthorizedTripTracking(TRIP);
+    const first = fix(Date.now() + 1000);
+    await deliver(first);
+    await deliver(first, fix(Date.now() + 2000));
+    expect(await app.db.countUnsyncedGps(TRIP)).toBe(2);
   });
 
   it('gives up on a server that accepts the connection but never answers', async () => {
