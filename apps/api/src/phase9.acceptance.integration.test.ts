@@ -110,7 +110,7 @@ describeDb('Phase 9 Final Commercial Acceptance — Multi-Customer PTL Privacy, 
     // Record a consignment-scoped tracking event for C2 and a general trip event
     await db.trackingEvent.createMany({
       data: [
-        { companyId: trip.companyId, tripId: trip.id, reportedAt: new Date(), location: 'Salem NH-44 Bypass', status: 'IN_TRANSIT', source: 'MANUAL' },
+        { companyId: trip.companyId, tripId: trip.id, reportedAt: new Date(Date.now() - 60_000), location: 'Salem NH-44 Bypass', status: 'IN_TRANSIT', source: 'MANUAL' },
         { companyId: trip.companyId, tripId: trip.id, consignmentId: cn2Id, reportedAt: new Date(), location: 'Secret C2 Hosur Plant', status: 'AT_STOP', source: 'MANUAL', remarks: 'Confidential Motors unload' }
       ]
     });
@@ -119,6 +119,8 @@ describeDb('Phase 9 Final Commercial Acceptance — Multi-Customer PTL Privacy, 
     const c1Track = (await api.get(`/api/customer-portal/shipments/${cn1Id}`).set('Authorization', `Bearer ${tok1}`).expect(200)).body;
     const serialized = JSON.stringify(c1Track);
     expect(serialized).toContain('Salem NH-44 Bypass');
+    // C2's event is the newest on the truck and must not become C1's current location
+    expect(c1Track.currentLocation).toBe('Salem NH-44 Bypass');
     expect(serialized).not.toContain('Secret C2');
     expect(serialized).not.toContain('Confidential Motors');
     expect(serialized).not.toContain(cn2Id);

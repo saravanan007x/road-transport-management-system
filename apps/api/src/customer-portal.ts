@@ -145,14 +145,14 @@ export function buildCustomerTrackingDto(params: {
   deliveries: any[];
   policy: CustomerVisibilityPolicy;
 }) {
-  const { consignment, trip, events, deliveries, policy } = params;
+  const { consignment, trip, deliveries, policy } = params;
+  // Other customers share the truck: their events must not reach the timeline or the current location
+  const events = params.events.filter(e => !e.consignmentId || e.consignmentId === consignment.id);
   const latestEvent = events[0] || null;
   const latestGpsEvent = events.find(e => e.source === 'DRIVER_APP_GPS' || e.source === 'GPS_WEBHOOK') || null;
   const isGpsStale = latestGpsEvent ? Date.now() - new Date(latestGpsEvent.reportedAt || latestGpsEvent.recordedAt).getTime() > 30 * 60 * 1000 : false;
   // Strictly exclude other customers' PTL stops, consignments, internal costs, and driver personal data unless permitted
-  const timeline = events
-    .filter(e => !e.consignmentId || e.consignmentId === consignment.id)
-    .map(e => ({
+  const timeline = events.map(e => ({
       id: e.id,
       status: e.status,
       location: e.location,
@@ -1700,7 +1700,7 @@ export class CustomerPortalService {
     const trip = consignment.tripLegs[0]?.trip || null;
     const events = trip
       ? await this.db.trackingEvent.findMany({
-          where: { companyId: ca.companyId, tripId: trip.id },
+          where: { companyId: ca.companyId, tripId: trip.id, OR: [{ consignmentId: null }, { consignmentId: consignment.id }] },
           orderBy: { reportedAt: 'desc' },
           take: 60
         })
@@ -1784,7 +1784,7 @@ export class CustomerPortalService {
     await this.db.publicTrackingLink.update({ where: { id: link.id }, data: { viewCount: { increment: 1 }, lastAccessedAt: new Date() } });
     const tripId = link.consignment.tripLegs[0]?.tripId;
     const events = tripId
-      ? await this.db.trackingEvent.findMany({ where: { companyId: link.companyId, tripId }, orderBy: { reportedAt: 'desc' }, take: 20 })
+      ? await this.db.trackingEvent.findMany({ where: { companyId: link.companyId, tripId, OR: [{ consignmentId: null }, { consignmentId: link.consignmentId }] }, orderBy: { reportedAt: 'desc' }, take: 20 })
       : [];
     return buildPublicTrackingDto({ companyName: link.company.name, consignment: link.consignment, events, deliveries: link.consignment.deliveries });
   }
