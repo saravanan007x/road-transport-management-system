@@ -13,3 +13,4 @@ apps/driver/ios/
 *.keystore
 *.jks
 *.apk
+*.aab

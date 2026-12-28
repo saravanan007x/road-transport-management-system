@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Link, useRouter } from 'expo-router';
+import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useDriverStore } from '../../src/store/useDriverStore';
@@ -43,7 +44,7 @@ export default function DriverLoginScreen() {
           deviceId: Device.modelId || Device.deviceName || 'android-device',
           deviceName: Device.deviceName || Device.modelName || 'Android Phone',
           platform: Platform.OS === 'ios' ? 'ios' : 'android',
-          appVersion: '1.0.0'
+          appVersion: Constants.expoConfig?.version
         })
       }, false);
       const unsent = await countOtherDriversUnsent(res.driver.id);

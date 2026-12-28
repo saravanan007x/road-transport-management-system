@@ -24,7 +24,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: androidPackage,
-    versionCode: 1,
+    versionCode: Number(process.env.DRIVER_VERSION_CODE || 1),
     // Trip records and the sign-in token must not be copied to a cloud backup or another phone
     allowBackup: false,
     // Added by libraries; the app neither records sound nor draws over other apps

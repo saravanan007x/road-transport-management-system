@@ -22,7 +22,10 @@ param(
 
   [string]$AndroidSdkDir = "$env:LOCALAPPDATA\Android\Sdk",
 
-  [switch]$CleanPrebuild
+  [switch]$CleanPrebuild,
+
+  # Google Play accepts each number once; raise it for every release
+  [int]$VersionCode = 1
 )
 
 $ErrorActionPreference = 'Stop'
@@ -45,6 +48,26 @@ if (-not $ApiUrl) {
 if ($Profile -eq 'staging' -and $AppEnv -eq 'development') { $AppEnv = 'staging' }
 if ($Profile -eq 'production' -and $AppEnv -eq 'development') { $AppEnv = 'production' }
 
+# The private release key stays outside the repository and is named only by environment variables:
+#   WEBD3_KEYSTORE_FILE, WEBD3_KEYSTORE_PASSWORD, WEBD3_KEY_ALIAS, WEBD3_KEY_PASSWORD
+# They reach Gradle through its environment, never the command line, a file or this script's output.
+$signing = 'debug key: for testing only, not for distribution'
+if ($env:WEBD3_KEYSTORE_FILE) {
+  $keystore = (Resolve-Path $env:WEBD3_KEYSTORE_FILE).Path
+  $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+  if ($keystore.StartsWith("$repo\", [StringComparison]::OrdinalIgnoreCase)) { throw 'Keep the release keystore outside the repository.' }
+  foreach ($name in 'WEBD3_KEYSTORE_PASSWORD', 'WEBD3_KEY_ALIAS', 'WEBD3_KEY_PASSWORD') {
+    if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Set $name as well as WEBD3_KEYSTORE_FILE." }
+  }
+  [Environment]::SetEnvironmentVariable('ORG_GRADLE_PROJECT_android.injected.signing.store.file', $keystore)
+  [Environment]::SetEnvironmentVariable('ORG_GRADLE_PROJECT_android.injected.signing.store.password', $env:WEBD3_KEYSTORE_PASSWORD)
+  [Environment]::SetEnvironmentVariable('ORG_GRADLE_PROJECT_android.injected.signing.key.alias', $env:WEBD3_KEY_ALIAS)
+  [Environment]::SetEnvironmentVariable('ORG_GRADLE_PROJECT_android.injected.signing.key.password', $env:WEBD3_KEY_PASSWORD)
+  $signing = "private key '$env:WEBD3_KEY_ALIAS'"
+} elseif ($AppEnv -eq 'production') {
+  throw 'A production build needs the private release key. See docs/android-release-checklist.md.'
+}
+
 $env:JAVA_HOME = $Jdk17Home
 $env:ANDROID_HOME = $AndroidSdkDir
 $env:ANDROID_SDK_ROOT = $AndroidSdkDir
@@ -52,6 +75,7 @@ $env:PATH = "$(Join-Path $Jdk17Home 'bin');$(Join-Path $AndroidSdkDir 'platform-
 $env:GRADLE_OPTS = '-Djava.net.preferIPv4Stack=true -Xmx2048m'
 $env:EXPO_PUBLIC_APP_ENV = $AppEnv
 $env:EXPO_PUBLIC_API_URL = $ApiUrl
+$env:DRIVER_VERSION_CODE = $VersionCode
 # On Windows Gradle passes the entry file relative to apps/driver, so Metro must not resolve it from the monorepo root
 $env:EXPO_NO_METRO_WORKSPACE_ROOT = '1'
 
@@ -61,7 +85,7 @@ Set-Location $driverDir
 
 Write-Host "[android-build] JAVA_HOME=$env:JAVA_HOME"
 & (Join-Path $Jdk17Home 'bin\java.exe') -version
-Write-Host "[android-build] ANDROID_HOME=$env:ANDROID_HOME | APP_ENV=$AppEnv | TASK=$GradleTask"
+Write-Host "[android-build] ANDROID_HOME=$env:ANDROID_HOME | APP_ENV=$AppEnv | TASK=$GradleTask | VERSION_CODE=$VersionCode | SIGNING=$signing"
 
 $prebuildArgs = @('expo', 'prebuild', '--platform', 'android', '--no-install')
 if ($CleanPrebuild) { $prebuildArgs += '--clean' }
