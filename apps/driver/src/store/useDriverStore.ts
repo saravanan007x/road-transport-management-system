@@ -4,6 +4,7 @@ import { clearAuthToken } from '../services/secureStorage';
 import { wipeAllOfflineDriverData } from '../offline/database';
 import { retainUnsyncedAfterExpiry } from '../services/driverSession';
 import { stopAuthorizedTripTracking } from '../services/locationService';
+import { TrackingStatus } from '../services/trackingState';
 
 export interface DriverSessionProfile {
   user: { id: string; name: string; email: string; phone?: string | null; preferredLanguage: LanguageCode };
@@ -17,13 +18,13 @@ interface DriverStoreState {
   sessionNotice: string | null;
   language: LanguageCode;
   profile: DriverSessionProfile | null;
-  trackingTripId: string | null;
+  tracking: TrackingStatus | null;
   pendingSyncCount: number;
   lastSyncAt: string | null;
   setReady: (ready: boolean) => void;
   setAuthenticated: (profile: DriverSessionProfile) => void;
   setLanguage: (lang: LanguageCode) => void;
-  setTrackingTripId: (tripId: string | null) => void;
+  setTracking: (tracking: TrackingStatus | null) => void;
   setSyncStatus: (pendingCount: number, lastSyncAt?: string | null) => void;
   clearSession: (notice?: string | null, options?: { keepUnsynced?: boolean }) => Promise<void>;
 }
@@ -34,7 +35,7 @@ export const useDriverStore = create<DriverStoreState>(set => ({
   sessionNotice: null,
   language: 'en',
   profile: null,
-  trackingTripId: null,
+  tracking: null,
   pendingSyncCount: 0,
   lastSyncAt: null,
   setReady: ready => set({ ready }),
@@ -45,19 +46,19 @@ export const useDriverStore = create<DriverStoreState>(set => ({
     sessionNotice: null
   }),
   setLanguage: language => set({ language }),
-  setTrackingTripId: trackingTripId => set({ trackingTripId }),
+  setTracking: tracking => set({ tracking }),
   setSyncStatus: (pendingSyncCount, lastSyncAt) => set(state => ({
     pendingSyncCount,
     lastSyncAt: lastSyncAt !== undefined ? lastSyncAt : state.lastSyncAt
   })),
   clearSession: async (notice = null, options = {}) => {
-    await stopAuthorizedTripTracking().catch(() => {});
+    await stopAuthorizedTripTracking('SESSION_ENDED').catch(() => {});
     await clearAuthToken().catch(() => {});
     await (options.keepUnsynced ? retainUnsyncedAfterExpiry() : wipeAllOfflineDriverData()).catch(() => {});
     set({
       authenticated: false,
       profile: null,
-      trackingTripId: null,
+      tracking: null,
       pendingSyncCount: 0,
       lastSyncAt: null,
       sessionNotice: notice

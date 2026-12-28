@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, AppState, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -8,7 +8,7 @@ import { useDriverStore } from '../src/store/useDriverStore';
 import { getBiometricPreference, loadAuthToken, promptBiometricUnlock } from '../src/services/secureStorage';
 import { driverApi, registerSessionExpiredHandler } from '../src/services/apiClient';
 import { prepareDeviceForDriver } from '../src/services/driverSession';
-import { resumeDeviceWork } from '../src/services/resumeDeviceWork';
+import { refreshTracking, resumeDeviceWork } from '../src/services/resumeDeviceWork';
 import { COLORS } from '../src/theme';
 
 const queryClient = new QueryClient({
@@ -17,7 +17,7 @@ const queryClient = new QueryClient({
 
 export default function RootLayout() {
   const router = useRouter();
-  const { ready, setReady, setAuthenticated, clearSession } = useDriverStore();
+  const { ready, authenticated, setReady, setAuthenticated, clearSession } = useDriverStore();
 
   useEffect(() => {
     registerSessionExpiredHandler(() => {
@@ -53,6 +53,15 @@ export default function RootLayout() {
       }
     })();
   }, []);
+
+  // Permissions, the location service and the assignment can all change while the app is in the background
+  useEffect(() => {
+    if (!authenticated) return;
+    const refresh = () => { if (AppState.currentState === 'active') void refreshTracking(); };
+    const timer = setInterval(refresh, 15_000);
+    const sub = AppState.addEventListener('change', refresh);
+    return () => { clearInterval(timer); sub.remove(); };
+  }, [authenticated]);
 
   if (!ready) {
     return (

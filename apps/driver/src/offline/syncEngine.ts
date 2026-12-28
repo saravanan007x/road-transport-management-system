@@ -1,6 +1,6 @@
 import { ApiError, driverApi } from '../services/apiClient';
-import { GPS_BATCH_LIMIT, getUnsyncedGpsByTrip, listQueueOperations, markGpsSynced, updateQueueItemStatus } from './database';
-import { computeBackoffMs, isPermanentGpsRejection, orderSyncOperations } from './syncUtils';
+import { BufferedGpsPoint, deleteAnsweredGps, getUnsyncedGps, listTripsWithUnsyncedGps, listUnsentOperations, setAppState, updateQueueItemStatus } from './database';
+import { computeBackoffMs, orderSyncOperations } from './syncUtils';
 
 export interface SyncRunSummary {
   gpsUploaded: number;
@@ -11,7 +11,40 @@ export interface SyncRunSummary {
   syncedAt: string;
 }
 
-const MAX_GPS_BATCHES_PER_RUN = 20;
+const MAX_GPS_BATCHES_PER_TRIP = 20;
+const OFFLINE_AFTER_MS = 2 * 60 * 1000;
+
+interface LocationBatchReply {
+  insertedIds?: string[];
+  duplicateIds?: string[];
+  rejected?: Array<{ clientEventId: string | null; reason: string }>;
+  trackingAllowed?: boolean;
+  trackingEndedReason?: string | null;
+}
+
+type TrackingRefusedListener = (tripId: string, reason: 'TRIP_ENDED' | 'ASSIGNMENT_ENDED') => Promise<void>;
+let onTrackingRefused: TrackingRefusedListener | null = null;
+
+export function registerTrackingRefusedHandler(fn: TrackingRefusedListener) {
+  onTrackingRefused = fn;
+}
+
+/** Sends points, or none to ask only whether tracking is still authorized. Returns the points the server answered for. */
+export async function uploadGps(tripId: string, points: BufferedGpsPoint[]): Promise<number> {
+  const res = await driverApi<LocationBatchReply | null>(`/driver/trips/${tripId}/locations/batch`, {
+    method: 'POST',
+    body: JSON.stringify({
+      points: points.map(p => ({ ...p, isOfflineBuffered: p.isOfflineBuffered || Date.now() - Date.parse(p.recordedAt) > OFFLINE_AFTER_MS }))
+    })
+  });
+  const answered = new Set([...(res?.insertedIds || []), ...(res?.duplicateIds || []), ...(res?.rejected || []).map(r => r.clientEventId)]);
+  const done = points.map(p => p.clientEventId).filter(id => answered.has(id));
+  await deleteAnsweredGps(done);
+  if (res?.trackingAllowed === false) {
+    await onTrackingRefused?.(tripId, res.trackingEndedReason === 'NOT_ASSIGNED' ? 'ASSIGNMENT_ENDED' : 'TRIP_ENDED');
+  }
+  return done.length;
+}
 
 export async function runOfflineSync(forceRetry = false): Promise<SyncRunSummary> {
   let gpsUploaded = 0;
@@ -20,43 +53,37 @@ export async function runOfflineSync(forceRetry = false): Promise<SyncRunSummary
   let conflicts = 0;
   let deferred = 0;
 
-  // 1. Flush buffered GPS observations first per trip
-  // Keep going while full batches succeed, so a long offline backlog drains in one run.
-  for (let batch = 0; batch < MAX_GPS_BATCHES_PER_RUN; batch++) {
-    const gpsMap = await getUnsyncedGpsByTrip();
-    let batchSize = 0;
-    for (const [tripId, points] of gpsMap.entries()) {
-      batchSize += points.length;
+  // 1. Flush buffered GPS observations first, trip by trip. A point leaves the device only when the server answers for it.
+  const trips = await listTripsWithUnsyncedGps();
+  for (const tripId of trips) {
+    for (let batch = 0; batch < MAX_GPS_BATCHES_PER_TRIP; batch++) {
+      const points = await getUnsyncedGps(tripId);
+      if (!points.length) break;
       try {
-        await driverApi(`/driver/trips/${tripId}/locations/batch`, {
-          method: 'POST',
-          body: JSON.stringify({ points })
-        });
-        await markGpsSynced(points.map(p => p.clientEventId));
-        gpsUploaded += points.length;
-      } catch (err) {
-        if (err instanceof ApiError && isPermanentGpsRejection(err.status)) {
-          // Trip ended or assignment revoked — stop retrying stale GPS buffer for this trip
-          await markGpsSynced(points.map(p => p.clientEventId));
-        } else {
-          deferred += points.length;
-          if (err instanceof ApiError && err.status === 401) {
-            // Signed out: nothing else can upload, so leave the queue untouched for the next sign-in
-            return { gpsUploaded, applied, duplicates, conflicts, deferred, syncedAt: new Date().toISOString() };
-          }
+        const done = await uploadGps(tripId, points);
+        gpsUploaded += done;
+        if (done < points.length) {
+          deferred += points.length - done;
+          break;
         }
+      } catch (err) {
+        deferred += points.length;
+        if (err instanceof ApiError && err.status === 401) {
+          // Signed out: nothing else can upload, so leave the queue untouched for the next sign-in
+          return { gpsUploaded, applied, duplicates, conflicts, deferred, syncedAt: new Date().toISOString() };
+        }
+        break;
       }
     }
-    if (deferred > 0 || batchSize < GPS_BATCH_LIMIT) break;
   }
+  if (trips.length) await setAppState('gps_upload_failed', deferred > 0 ? '1' : null);
 
   // 2. Flush structured operational queue in safe parent-before-child dependency order
   const now = Date.now();
-  const allOps = await listQueueOperations();
+  const allOps = await listUnsentOperations();
   const eligible = orderSyncOperations(
     allOps.filter(op =>
-      (op.status === 'PENDING' || op.status === 'FAILED') &&
-      (forceRetry || !op.nextRetryAt || op.nextRetryAt <= now)
+      forceRetry || !op.nextRetryAt || op.nextRetryAt <= now
     )
   ).slice(0, 50);
 

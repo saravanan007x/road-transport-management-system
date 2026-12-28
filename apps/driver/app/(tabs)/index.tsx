@@ -6,11 +6,12 @@ import { useDriverStore } from '../../src/store/useDriverStore';
 import { t } from '../../src/i18n';
 import { driverApi } from '../../src/services/apiClient';
 import { Card, PrimaryButton, SafetyBanner, StatusPill } from '../../src/components/Ui';
+import { TrackingStatusView } from '../../src/components/TrackingStatusView';
 import { COLORS, SPACING } from '../../src/theme';
 
 export default function DriverHomeScreen() {
   const router = useRouter();
-  const { language, trackingTripId, pendingSyncCount } = useDriverStore();
+  const { language, tracking, pendingSyncCount } = useDriverStore();
   const { data, isRefetching, refetch, error } = useQuery({
     queryKey: ['driver-dashboard'],
     queryFn: () => driverApi('/driver/dashboard')
@@ -27,11 +28,7 @@ export default function DriverHomeScreen() {
     >
       <SafetyBanner text={t(language, 'safetyBanner')} />
 
-      {trackingTripId ? (
-        <View style={styles.gpsBanner}>
-          <Text style={styles.gpsBannerText}>{t(language, 'gpsActiveBanner')}</Text>
-        </View>
-      ) : null}
+      {activeTrip || tracking?.tripId ? <TrackingStatusView /> : null}
 
       <Card style={{ backgroundColor: COLORS.navy, borderColor: COLORS.navy }}>
         <Text style={styles.greetLabel}>{t(language, 'goodDay')}</Text>
@@ -107,8 +104,6 @@ export default function DriverHomeScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLORS.bg },
   content: { padding: SPACING.md },
-  gpsBanner: { backgroundColor: COLORS.successBg, borderColor: '#6EE7B7', borderWidth: 1, borderRadius: 8, padding: 10, marginBottom: 12 },
-  gpsBannerText: { color: COLORS.success, fontSize: 12, fontWeight: '700' },
   greetLabel: { color: '#93C5FD', fontSize: 12, fontWeight: '700', textTransform: 'uppercase' },
   driverName: { color: '#FFFFFF', fontSize: 22, fontWeight: '800', marginTop: 2 },
   vehicleInfo: { color: '#CBD5E1', fontSize: 13, marginTop: 6 },

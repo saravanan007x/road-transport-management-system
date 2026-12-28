@@ -7,13 +7,15 @@ import { t } from '../../src/i18n';
 import { ApiError, driverApi } from '../../src/services/apiClient';
 import { countPendingQueueItems, enqueueOfflineOperation } from '../../src/offline/database';
 import { getSinglePointIfPermitted, startAuthorizedTripTracking, stopAuthorizedTripTracking } from '../../src/services/locationService';
+import { refreshTracking } from '../../src/services/resumeDeviceWork';
+import { TrackingStatusView } from '../../src/components/TrackingStatusView';
 import { Card, Field, PrimaryButton, SafetyBanner, StatusPill } from '../../src/components/Ui';
 import { COLORS, SPACING } from '../../src/theme';
 
 export default function TripDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { language, trackingTripId, setTrackingTripId, setSyncStatus } = useDriverStore();
+  const { language, tracking, setSyncStatus } = useDriverStore();
   const [rejectReason, setRejectReason] = useState('');
   const [showReject, setShowReject] = useState(false);
   const [notice, setNotice] = useState('');
@@ -26,7 +28,8 @@ export default function TripDetailScreen() {
   });
 
   const trip = q.data;
-  const isTrackingThis = trackingTripId === id;
+  const isTrackingThis = tracking?.tripId === id;
+  const needsRestart = tracking?.state === 'INTERRUPTED' && tracking.issue === 'SERVICE_STOPPED';
 
   async function sendAck(status: 'ACKNOWLEDGED' | 'ACCEPTED' | 'REJECTED') {
     if (!id) return;
@@ -79,19 +82,14 @@ export default function TripDetailScreen() {
   async function toggleGps() {
     if (!id) return;
     setError('');
-    if (isTrackingThis) {
-      await stopAuthorizedTripTracking();
-      setTrackingTripId(null);
-      setNotice('Trip GPS sharing stopped.');
+    setNotice('');
+    if (isTrackingThis && !needsRestart) {
+      await stopAuthorizedTripTracking('DRIVER');
     } else {
       const res = await startAuthorizedTripTracking(id);
-      if (res.started) {
-        setTrackingTripId(id);
-        setNotice(res.reason || 'Authorized active-trip GPS sharing started.');
-      } else {
-        setError(res.reason || 'GPS permission denied.');
-      }
+      if (res.error) setError(t(language, `gpsError_${res.error}`));
     }
+    await refreshTracking();
   }
 
   function openMaps() {
@@ -137,13 +135,14 @@ export default function TripDetailScreen() {
             </Card>
           ) : null}
 
-          {['DISPATCHED', 'IN_TRANSIT', 'AT_STOP', 'OUT_FOR_DELIVERY'].includes(trip.status) ? (
+          {['DISPATCHED', 'IN_TRANSIT', 'AT_STOP', 'OUT_FOR_DELIVERY', 'ON_HOLD'].includes(trip.status) || isTrackingThis ? (
             <Card>
               <Text style={styles.secTitle}>{t(language, 'gpsPermissionTitle')}</Text>
               <Text style={styles.meta}>{t(language, 'gpsPermissionBody')}</Text>
+              <TrackingStatusView />
               <PrimaryButton
-                label={isTrackingThis ? t(language, 'stopGpsTracking') : t(language, 'startGpsTracking')}
-                variant={isTrackingThis ? 'danger' : 'primary'}
+                label={isTrackingThis && !needsRestart ? t(language, 'stopGpsTracking') : t(language, 'startGpsTracking')}
+                variant={isTrackingThis && !needsRestart ? 'danger' : 'primary'}
                 onPress={toggleGps}
               />
             </Card>

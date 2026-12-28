@@ -2,30 +2,35 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { registerSessionExpiredHandler } from './apiClient';
 import { resolveMobileConfig } from './config';
-import { bufferGpsPoint, getAppState, setAppState } from '../offline/database';
+import { bufferGpsPoint, countUnsyncedGps, getAppState, setAppState } from '../offline/database';
 import { isAcceptableGpsAccuracy } from '../offline/syncUtils';
-import { runOfflineSync } from '../offline/syncEngine';
+import { registerTrackingRefusedHandler, runOfflineSync } from '../offline/syncEngine';
+import { deriveTrackingStatus, LocationPermission, StopReason, TrackingStatus } from './trackingState';
 
 export const DRIVER_GPS_TASK_NAME = 'WEBD3_DRIVER_ACTIVE_TRIP_GPS';
 
 // Fallback while the app runs headlessly; the root layout replaces it once the UI mounts.
-registerSessionExpiredHandler(() => void stopAuthorizedTripTracking());
+registerSessionExpiredHandler(() => void stopAuthorizedTripTracking('SESSION_ENDED'));
+// The office ended the trip or gave it to another driver
+registerTrackingRefusedHandler(async (tripId, reason) => {
+  if (tripId === await getAppState('tracking_trip_id')) await stopAuthorizedTripTracking(reason);
+});
 
-// Cache of the persisted value: Android can recreate the process while location updates keep running.
-let activeTrackingTripId: string | null = null;
-
-async function resolveTrackingTripId(): Promise<string | null> {
-  activeTrackingTripId ??= await getAppState('tracking_trip_id').catch(() => null);
-  return activeTrackingTripId;
-}
-
-TaskManager.defineTask(DRIVER_GPS_TASK_NAME, async ({ data, error }) => {
-  if (error) return;
-  const tripId = await resolveTrackingTripId();
-  if (!tripId) return;
-  const locations = (data as { locations?: Location.LocationObject[] })?.locations || [];
+/**
+ * Saves readings for the tracked trip. All state is read from storage because Android can recreate the process
+ * while location updates keep running.
+ */
+async function recordLocations(locations: Location.LocationObject[], maxAccuracy?: number): Promise<void> {
+  const tripId = await getAppState('tracking_trip_id');
+  if (!tripId) {
+    await stopLocationUpdates();
+    return;
+  }
+  const startedAt = Number(await getAppState('tracking_started_at')) || 0;
+  let lastFixAt = Number(await getAppState('tracking_last_fix_at')) || 0;
   for (const loc of locations) {
-    if (!isAcceptableGpsAccuracy(loc.coords.accuracy)) continue;
+    // Android may first hand over a cached position from before the driver started sharing
+    if (loc.timestamp < startedAt || !isAcceptableGpsAccuracy(loc.coords.accuracy, maxAccuracy)) continue;
     await bufferGpsPoint({
       tripId,
       latitude: loc.coords.latitude,
@@ -35,71 +40,87 @@ TaskManager.defineTask(DRIVER_GPS_TASK_NAME, async ({ data, error }) => {
       headingDeg: loc.coords.heading != null && loc.coords.heading >= 0 ? loc.coords.heading : null,
       recordedAt: new Date(loc.timestamp).toISOString(),
       isOfflineBuffered: false
-    }).catch(() => {});
+    });
+    lastFixAt = Math.max(lastFixAt, loc.timestamp);
+    await setAppState('tracking_last_fix_at', String(lastFixAt));
   }
   await runOfflineSync(false).catch(() => {});
+}
+
+TaskManager.defineTask(DRIVER_GPS_TASK_NAME, async ({ data, error }) => {
+  if (error) return;
+  await recordLocations((data as { locations?: Location.LocationObject[] })?.locations || []).catch(() => {});
 });
 
-export async function startAuthorizedTripTracking(tripId: string): Promise<{ started: boolean; reason?: string }> {
-  const fg = await Location.requestForegroundPermissionsAsync();
-  if (fg.status !== 'granted') {
-    return { started: false, reason: 'Foreground location permission was denied.' };
-  }
-  const bg = await Location.requestBackgroundPermissionsAsync();
+async function stopLocationUpdates(): Promise<void> {
+  // Rejects when nothing is registered, which is the wanted outcome
+  await Location.stopLocationUpdatesAsync(DRIVER_GPS_TASK_NAME).catch(() => {});
+}
+
+export async function startAuthorizedTripTracking(tripId: string): Promise<{ started: boolean; error?: 'PERMISSION' | 'LOCATION_OFF' | 'SERVICE' }> {
+  if ((await Location.requestForegroundPermissionsAsync()).status !== 'granted') return { started: false, error: 'PERMISSION' };
+  if (!(await Location.hasServicesEnabledAsync())) return { started: false, error: 'LOCATION_OFF' };
+  // Optional: without it Android still allows a visible foreground service started here, reported as foreground only
+  await Location.requestBackgroundPermissionsAsync().catch(() => null);
+
   const cfg = resolveMobileConfig();
+  await setAppState('tracking_started_at', String(Date.now()));
+  await setAppState('tracking_last_fix_at', null);
+  await setAppState('tracking_stop_reason', null);
   await setAppState('tracking_trip_id', tripId);
-  activeTrackingTripId = tripId;
-
-  // Capture an immediate verified point first
-  const current = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null);
-  if (current && isAcceptableGpsAccuracy(current.coords.accuracy, 200)) {
-    await bufferGpsPoint({
-      tripId,
-      latitude: current.coords.latitude,
-      longitude: current.coords.longitude,
-      accuracyMeters: current.coords.accuracy ?? null,
-      speedKmh: current.coords.speed != null && current.coords.speed >= 0 ? Number((current.coords.speed * 3.6).toFixed(1)) : null,
-      headingDeg: current.coords.heading != null && current.coords.heading >= 0 ? current.coords.heading : null,
-      recordedAt: new Date(current.timestamp).toISOString(),
-      isOfflineBuffered: false
+  try {
+    await Location.startLocationUpdatesAsync(DRIVER_GPS_TASK_NAME, {
+      accuracy: Location.Accuracy.Balanced,
+      timeInterval: cfg.gpsIntervalMs,
+      distanceInterval: cfg.gpsDistanceMeters,
+      showsBackgroundLocationIndicator: true,
+      foregroundService: {
+        notificationTitle: 'Web D3 Trip Tracking Active',
+        notificationBody: 'Sharing location for your assigned active trip. Tap to open Web D3 Driver.',
+        notificationColor: '#0B1F3A'
+      }
     });
-    await runOfflineSync(false).catch(() => {});
+  } catch {
+    await setAppState('tracking_trip_id', null);
+    return { started: false, error: 'SERVICE' };
   }
 
-  if (bg.status === 'granted') {
-    const running = await Location.hasStartedLocationUpdatesAsync(DRIVER_GPS_TASK_NAME).catch(() => false);
-    if (!running) {
-      await Location.startLocationUpdatesAsync(DRIVER_GPS_TASK_NAME, {
-        accuracy: Location.Accuracy.Balanced,
-        timeInterval: cfg.gpsIntervalMs,
-        distanceInterval: cfg.gpsDistanceMeters,
-        showsBackgroundLocationIndicator: true,
-        foregroundService: {
-          notificationTitle: 'Web D3 Trip Tracking Active',
-          notificationBody: 'Sharing location for your assigned active trip. Tap to open Web D3 Driver.',
-          notificationColor: '#0B1F3A'
-        }
-      });
-    }
-    return { started: true };
-  }
-
-  return { started: true, reason: 'Foreground tracking active (background location permission not granted).' };
+  const current = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null);
+  if (current) await recordLocations([current], 200).catch(() => {});
+  return { started: true };
 }
 
-export async function stopAuthorizedTripTracking(): Promise<void> {
-  activeTrackingTripId = null;
+/** Points already recorded stay on the device until the server has answered for them. */
+export async function stopAuthorizedTripTracking(reason: StopReason = 'DRIVER'): Promise<void> {
+  // The trip is cleared first so a reading that arrives meanwhile is not recorded
   await setAppState('tracking_trip_id', null).catch(() => {});
-  const running = await Location.hasStartedLocationUpdatesAsync(DRIVER_GPS_TASK_NAME).catch(() => false);
-  if (running) {
-    await Location.stopLocationUpdatesAsync(DRIVER_GPS_TASK_NAME).catch(() => {});
-  }
+  await setAppState('tracking_stop_reason', reason).catch(() => {});
+  await stopLocationUpdates();
 }
 
-/** Trip still being tracked by the OS service, e.g. after the app process was recreated. */
-export async function getRunningTrackingTripId(): Promise<string | null> {
-  const running = await Location.hasStartedLocationUpdatesAsync(DRIVER_GPS_TASK_NAME).catch(() => false);
-  return running ? resolveTrackingTripId() : null;
+async function currentPermission(): Promise<{ permission: LocationPermission; precise: boolean }> {
+  const fg = await Location.getForegroundPermissionsAsync();
+  if (fg.status !== 'granted') return { permission: 'NONE', precise: false };
+  const bg = await Location.getBackgroundPermissionsAsync().catch(() => null);
+  return { permission: bg?.status === 'granted' ? 'BACKGROUND' : 'FOREGROUND', precise: fg.android?.accuracy !== 'coarse' };
+}
+
+/** What the device can prove right now. Also ends tracking when the driver has withdrawn the permission. */
+export async function getTrackingStatus(): Promise<TrackingStatus> {
+  const { permission, precise } = await currentPermission();
+  if (permission === 'NONE' && await getAppState('tracking_trip_id')) await stopAuthorizedTripTracking('PERMISSION_WITHDRAWN');
+  const tripId = await getAppState('tracking_trip_id');
+  return deriveTrackingStatus({
+    tripId,
+    permission,
+    preciseLocation: precise,
+    servicesEnabled: await Location.hasServicesEnabledAsync().catch(() => false),
+    taskRunning: await Location.hasStartedLocationUpdatesAsync(DRIVER_GPS_TASK_NAME).catch(() => false),
+    lastFixAt: Number(await getAppState('tracking_last_fix_at')) || null,
+    pendingPoints: tripId ? await countUnsyncedGps(tripId) : 0,
+    uploadFailed: await getAppState('gps_upload_failed') === '1',
+    stopReason: await getAppState('tracking_stop_reason') as StopReason | null
+  }, Date.now(), resolveMobileConfig().gpsIntervalMs);
 }
 
 export async function getSinglePointIfPermitted(): Promise<{ latitude: number; longitude: number; accuracyMeters: number | null } | null> {

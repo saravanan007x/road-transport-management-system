@@ -58,7 +58,13 @@ export function getOfflineDb(): Promise<SQLite.SQLiteDatabase> {
   return dbPromise;
 }
 
-export type AppStateKey = 'owner_driver_id' | 'tracking_trip_id';
+export type AppStateKey =
+  | 'owner_driver_id'
+  | 'tracking_trip_id'
+  | 'tracking_started_at'
+  | 'tracking_last_fix_at'
+  | 'tracking_stop_reason'
+  | 'gps_upload_failed';
 
 export async function getAppState(key: AppStateKey): Promise<string | null> {
   const db = await getOfflineDb();
@@ -113,8 +119,17 @@ export async function enqueueOfflineOperation(params: {
 
 export async function listQueueOperations(): Promise<QueuedOperation[]> {
   const db = await getOfflineDb();
-  const rows = await db.getAllAsync<any>(`SELECT * FROM sync_queue ORDER BY created_at DESC LIMIT 100`);
-  return rows.map(r => ({
+  return (await db.getAllAsync<any>(`SELECT * FROM sync_queue ORDER BY created_at DESC LIMIT 100`)).map(toOperation);
+}
+
+/** Everything still to send, oldest first, however many finished operations the history holds. */
+export async function listUnsentOperations(): Promise<QueuedOperation[]> {
+  const db = await getOfflineDb();
+  return (await db.getAllAsync<any>(`SELECT * FROM sync_queue WHERE status IN ('PENDING','FAILED') ORDER BY created_at ASC`)).map(toOperation);
+}
+
+function toOperation(r: any): QueuedOperation {
+  return {
     clientOperationId: r.client_operation_id,
     operationType: r.operation_type as SyncOperationType,
     tripId: r.trip_id,
@@ -125,7 +140,7 @@ export async function listQueueOperations(): Promise<QueuedOperation[]> {
     lastError: r.last_error,
     deviceTimestamp: r.device_timestamp,
     createdAt: r.created_at
-  }));
+  };
 }
 
 export async function updateQueueItemStatus(clientOperationId: string, status: SyncItemStatus, extra?: { retryCount?: number; nextRetryAt?: number | null; lastError?: string | null }): Promise<void> {
@@ -163,32 +178,49 @@ export async function bufferGpsPoint(pt: {
   return id;
 }
 
-export async function getUnsyncedGpsByTrip(): Promise<Map<string, any[]>> {
-  const db = await getOfflineDb();
-  const rows = await db.getAllAsync<any>(`SELECT * FROM gps_buffer WHERE synced = 0 ORDER BY recorded_at ASC LIMIT ${GPS_BATCH_LIMIT}`);
-  const grouped = new Map<string, any[]>();
-  for (const r of rows) {
-    const list = grouped.get(r.trip_id) || [];
-    list.push({
-      clientEventId: r.client_event_id,
-      latitude: r.latitude,
-      longitude: r.longitude,
-      accuracyMeters: r.accuracy_meters,
-      speedKmh: r.speed_kmh,
-      headingDeg: r.heading_deg,
-      recordedAt: r.recorded_at,
-      isOfflineBuffered: Boolean(r.is_offline_buffered)
-    });
-    grouped.set(r.trip_id, list);
-  }
-  return grouped;
+export interface BufferedGpsPoint {
+  clientEventId: string;
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number | null;
+  speedKmh: number | null;
+  headingDeg: number | null;
+  recordedAt: string;
+  isOfflineBuffered: boolean;
 }
 
-export async function markGpsSynced(ids: string[]): Promise<void> {
+export async function listTripsWithUnsyncedGps(): Promise<string[]> {
+  const db = await getOfflineDb();
+  const rows = await db.getAllAsync<{ trip_id: string }>(`SELECT trip_id FROM gps_buffer WHERE synced = 0 GROUP BY trip_id ORDER BY MIN(recorded_at) ASC`);
+  return rows.map(r => r.trip_id);
+}
+
+/** Oldest unconfirmed points of one trip, so a trip the server cannot accept never blocks another. */
+export async function getUnsyncedGps(tripId: string): Promise<BufferedGpsPoint[]> {
+  const db = await getOfflineDb();
+  const rows = await db.getAllAsync<any>(`SELECT * FROM gps_buffer WHERE synced = 0 AND trip_id = ? ORDER BY recorded_at ASC LIMIT ${GPS_BATCH_LIMIT}`, [tripId]);
+  return rows.map(r => ({
+    clientEventId: r.client_event_id,
+    latitude: r.latitude,
+    longitude: r.longitude,
+    accuracyMeters: r.accuracy_meters,
+    speedKmh: r.speed_kmh,
+    headingDeg: r.heading_deg,
+    recordedAt: r.recorded_at,
+    isOfflineBuffered: Boolean(r.is_offline_buffered)
+  }));
+}
+
+export async function countUnsyncedGps(tripId: string): Promise<number> {
+  const db = await getOfflineDb();
+  return (await db.getFirstAsync<{ cnt: number }>(`SELECT COUNT(*) as cnt FROM gps_buffer WHERE synced = 0 AND trip_id = ?`, [tripId]))?.cnt ?? 0;
+}
+
+/** Call only with points the server has answered for; the device then has no reason to keep them. */
+export async function deleteAnsweredGps(ids: string[]): Promise<void> {
   if (!ids.length) return;
   const db = await getOfflineDb();
-  const placeholders = ids.map(() => '?').join(',');
-  await db.runAsync(`UPDATE gps_buffer SET synced = 1 WHERE client_event_id IN (${placeholders})`, ids);
+  await db.runAsync(`DELETE FROM gps_buffer WHERE client_event_id IN (${ids.map(() => '?').join(',')})`, ids);
 }
 
 /**

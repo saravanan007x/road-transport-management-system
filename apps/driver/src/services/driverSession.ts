@@ -9,7 +9,7 @@ export async function prepareDeviceForDriver(driverId: string, resumedSession = 
   const owner = await getAppState('owner_driver_id');
   const sameDriver = owner === driverId || (!owner && resumedSession);
   if (!sameDriver) {
-    await stopAuthorizedTripTracking();
+    await stopAuthorizedTripTracking('SESSION_ENDED');
     await wipeAllOfflineDriverData();
   }
   await setAppState('owner_driver_id', driverId);

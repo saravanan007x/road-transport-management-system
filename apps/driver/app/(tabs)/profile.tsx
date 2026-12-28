@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { useDriverStore } from '../../src/store/useDriverStore';
+import { countPendingQueueItems } from '../../src/offline/database';
+import { runOfflineSync } from '../../src/offline/syncEngine';
+import { stopAuthorizedTripTracking } from '../../src/services/locationService';
 import { t } from '../../src/i18n';
 import { driverApi } from '../../src/services/apiClient';
 import { getBiometricPreference, setBiometricPreference } from '../../src/services/secureStorage';
@@ -44,10 +47,21 @@ export default function DriverProfileScreen() {
     void q.refetch();
   }
 
-  async function logout() {
+  async function signOut() {
     await driverApi('/driver/auth/logout', { method: 'POST' }).catch(() => {});
     await clearSession(null);
     router.replace('/(auth)/login');
+  }
+
+  /** Signing out wipes the phone, so send what is left first and never delete unsent records silently. */
+  async function logout() {
+    await stopAuthorizedTripTracking('SESSION_ENDED');
+    await runOfflineSync(true).catch(() => {});
+    if (await countPendingQueueItems().catch(() => 0) === 0) return signOut();
+    Alert.alert(t(language, 'logoutUnsentTitle'), t(language, 'logoutUnsentBody'), [
+      { text: t(language, 'cancel'), style: 'cancel' },
+      { text: t(language, 'logoutAnyway'), style: 'destructive', onPress: () => void signOut() }
+    ]);
   }
 
   const d = q.data?.driver;

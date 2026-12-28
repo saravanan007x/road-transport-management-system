@@ -113,8 +113,15 @@ const locationPointSchema = z.object({
 });
 
 const locationBatchSchema = z.object({
-  points: z.array(locationPointSchema).min(1).max(100)
+  // Points are checked one by one so a single bad reading cannot cost the rest of the batch.
+  // An empty batch asks only whether tracking is still authorized.
+  points: z.array(z.unknown()).max(100)
 });
+
+const TRACKING_STATUSES = new Set(['DISPATCHED', 'IN_TRANSIT', 'AT_STOP', 'OUT_FOR_DELIVERY', 'ON_HOLD']);
+// Allows for device clocks that run slow; the app itself records nothing before tracking starts
+const TRACKING_START_TOLERANCE_MS = 30 * 60 * 1000;
+type LocationRejection = { clientEventId: string | null; reason: 'INVALID' | 'FUTURE_TIMESTAMP' | 'OUTSIDE_TRIP' | 'NOT_ASSIGNED' };
 
 const loadingAckSchema = z.object({
   sealNumber: opt(80),
@@ -910,29 +917,63 @@ export class DriverAppService {
     return this.ingestLocationBatchInternal(actor, tripId, body);
   }
 
+  /**
+   * Every point gets an explicit answer, because the device deletes a point only once it is inserted, a duplicate or
+   * rejected here. Points recorded during the driver's own part of the trip are accepted even when they arrive after
+   * completion or reassignment; anything recorded later is refused as private movement.
+   */
   private async ingestLocationBatchInternal(actor: Actor & { driverId: string }, tripId: string, body: unknown) {
-    const trip = await this.requireAssignedTrip(actor, tripId);
+    checkUuid(tripId);
     const d = parse(locationBatchSchema, body);
-    const allowedTrackingStatuses = new Set(['DISPATCHED', 'IN_TRANSIT', 'AT_STOP', 'OUT_FOR_DELIVERY', 'ON_HOLD']);
-    if (!allowedTrackingStatuses.has(trip.status)) {
-      throw new BadRequestException(`Location sharing is authorized only during active dispatched trips (current status: ${trip.status})`);
-    }
+    const [trip, assignments] = await Promise.all([
+      this.db.trip.findFirst({ where: { id: tripId, companyId: actor.companyId } }),
+      this.db.tripDriverAssignment.findMany({ where: { tripId, companyId: actor.companyId, driverId: actor.driverId } })
+    ]);
+    const isCurrentDriver = trip?.driverId === actor.driverId;
+    const trackingAllowed = isCurrentDriver && TRACKING_STATUSES.has(trip.status);
+    const trackingEndedReason = trackingAllowed ? null : isCurrentDriver ? 'TRIP_NOT_ACTIVE' : 'NOT_ASSIGNED';
 
     const inserted: string[] = [];
     const duplicates: string[] = [];
-    let newestPoint: typeof d.points[number] | null = null;
+    const rejected: LocationRejection[] = [];
+    const accepted: Array<z.infer<typeof locationPointSchema>> = [];
+    // A departure time entered in the future must not cost real points
+    const tripStart = trip?.actualDepartureAt ? Math.min(trip.actualDepartureAt.getTime(), Date.now()) : null;
+    const tripEnd = (trip?.completedAt ?? trip?.cancelledAt)?.getTime() ?? null;
 
-    for (const pt of d.points) {
+    for (const raw of d.points) {
+      const parsed = locationPointSchema.safeParse(raw);
+      const rawId = (raw as { clientEventId?: unknown } | null)?.clientEventId;
+      const reject = (reason: LocationRejection['reason']) => rejected.push({ clientEventId: typeof rawId === 'string' ? rawId : null, reason });
+      if (!parsed.success) { reject('INVALID'); continue; }
+      const at = new Date(parsed.data.recordedAt).getTime();
+      if (at > Date.now() + 5 * 60 * 1000) { reject('FUTURE_TIMESTAMP'); continue; }
+      if (!trip || (!isCurrentDriver && !assignments.length)) { reject('NOT_ASSIGNED'); continue; }
+      const duringTrip = tripStart === null
+        ? trackingAllowed
+        : at >= tripStart - TRACKING_START_TOLERANCE_MS && (tripEnd === null ? trackingAllowed || !isCurrentDriver : at <= tripEnd);
+      const duringAssignment = trackingAllowed || assignments.some(a =>
+        at >= a.assignedAt.getTime() - TRACKING_START_TOLERANCE_MS && (!a.endedAt || at <= a.endedAt.getTime()));
+      if (!duringTrip || !duringAssignment) { reject('OUTSIDE_TRIP'); continue; }
+      accepted.push(parsed.data);
+    }
+    const answer = () => ({
+      accepted: inserted.length, duplicates: duplicates.length, insertedIds: inserted, duplicateIds: duplicates,
+      rejected, trackingAllowed, trackingEndedReason
+    });
+    if (!trip || !accepted.length) return answer();
+
+    let newestPoint: typeof accepted[number] | null = null;
+
+    for (const pt of accepted) {
       const recAt = new Date(pt.recordedAt);
-      // Reject implausible future timestamps (> 5 min ahead of server clock)
-      if (recAt.getTime() > Date.now() + 5 * 60 * 1000) continue;
       try {
         await this.db.driverLocationObservation.create({
           data: {
             companyId: actor.companyId,
             tripId: trip.id,
             driverId: actor.driverId,
-            vehicleId: trip.vehicleId,
+            vehicleId: isCurrentDriver ? trip.vehicleId : null,
             clientEventId: pt.clientEventId,
             latitude: String(pt.latitude),
             longitude: String(pt.longitude),
@@ -957,7 +998,8 @@ export class DriverAppService {
       }
     }
 
-    if (newestPoint) {
+    // Late points are kept as history but never move the live position of a finished or reassigned trip
+    if (newestPoint && trackingAllowed) {
       const newestDate = new Date(newestPoint.recordedAt);
       const isNewerThanTrip = !trip.lastReportedAt || newestDate.getTime() >= trip.lastReportedAt.getTime();
       if (isNewerThanTrip) {
@@ -999,7 +1041,7 @@ export class DriverAppService {
       }
     }
 
-    return { accepted: inserted.length, duplicates: duplicates.length, insertedIds: inserted, duplicateIds: duplicates };
+    return answer();
   }
 
   // --- Module 30: Loading Acknowledgement & Delivery Submission ---
