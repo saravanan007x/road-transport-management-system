@@ -5,7 +5,16 @@ export interface MobileConfig {
   gpsDistanceMeters: number;
 }
 
-export function resolveMobileConfig(env: Record<string, string | undefined> = process.env): MobileConfig {
+// Expo replaces only these exact expressions when it bundles. Read through a variable they are undefined in a release
+// build, which would then silently use the emulator address.
+const BUILD_ENV = {
+  EXPO_PUBLIC_APP_ENV: process.env.EXPO_PUBLIC_APP_ENV,
+  EXPO_PUBLIC_API_URL: process.env.EXPO_PUBLIC_API_URL,
+  EXPO_PUBLIC_GPS_INTERVAL_MS: process.env.EXPO_PUBLIC_GPS_INTERVAL_MS,
+  EXPO_PUBLIC_GPS_DISTANCE_M: process.env.EXPO_PUBLIC_GPS_DISTANCE_M
+};
+
+export function resolveMobileConfig(env: Record<string, string | undefined> = BUILD_ENV): MobileConfig {
   const rawEnv = (env.EXPO_PUBLIC_APP_ENV || 'development').toLowerCase();
   const appEnv: MobileConfig['appEnv'] =
     rawEnv === 'production' ? 'production' : rawEnv === 'staging' ? 'staging' : 'development';

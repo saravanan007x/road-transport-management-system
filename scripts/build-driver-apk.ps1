@@ -90,6 +90,15 @@ $apks = Get-ChildItem -Path $apkDir -Filter '*.apk' -ErrorAction SilentlyContinu
 if (-not $apks) { throw "No APK found in $apkDir after Gradle succeeded" }
 
 foreach ($apk in $apks) {
+  if ($apkVariant -eq 'release') {
+    # A bundle without the configured address would silently call the emulator address
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($apk.FullName)
+    try {
+      $reader = New-Object System.IO.StreamReader($zip.GetEntry('assets/index.android.bundle').Open(), [System.Text.Encoding]::GetEncoding(28591))
+      if (-not $reader.ReadToEnd().Contains($ApiUrl)) { throw "$($apk.Name) does not contain the configured API address $ApiUrl" }
+    } finally { $zip.Dispose() }
+  }
   $sizeMb = [Math]::Round($apk.Length / 1MB, 2)
   $sha = (Get-FileHash -Path $apk.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
   Write-Host "[android-build] SUCCESS: $($apk.FullName) ($sizeMb MB, sha256=$sha)"

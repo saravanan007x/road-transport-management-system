@@ -42,10 +42,12 @@ jobs:
               npm run check -w @webd3/driver
               cd apps/driver
               npx expo export --platform android --output-dir "$RUNNER_TEMP/driver-bundle"
-              test -n "$(find "$RUNNER_TEMP/driver-bundle" -name '*.hbc' -size +100k)"
+              # The configured address must really be inside the bundle, or the app falls back to the emulator address
+              grep -raq "$EXPO_PUBLIC_API_URL" "$RUNNER_TEMP/driver-bundle"
     env:
       DATABASE_URL: postgresql://unused:unused@127.0.0.1:5432/unused
-      EXPO_PUBLIC_APP_ENV: development
+      EXPO_PUBLIC_APP_ENV: staging
+      EXPO_PUBLIC_API_URL: https://ci-api.example.test/api
       CI: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
