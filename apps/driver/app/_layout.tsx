@@ -73,7 +73,7 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <QueryClientProvider client={queryClient}>
-        <StatusBar style="dark" />
+        <StatusBar style={authenticated ? 'light' : 'dark'} />
         <Stack screenOptions={{ headerStyle: { backgroundColor: COLORS.navy }, headerTintColor: '#FFFFFF', headerTitleStyle: { fontWeight: '700' } }}>
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="(auth)" options={{ headerShown: false }} />
