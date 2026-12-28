@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CreditCard, Download, Landmark, Lock, Plus, Unlock, X } from 'lucide-react';
-import { api } from '../api';
+import { api, apiOnce } from '../api';
 import { fmtDate, fmtMoney, Me, Row, StatusBadge } from '../phase2/shared';
 
 export function PaymentsReportsPage({ me, branchId, mode }: { me: Me; branchId: string; mode: 'receipts' | 'payments' | 'receivables' | 'payables' | 'cash_bank' }) {
@@ -63,9 +63,8 @@ export function PaymentsReportsPage({ me, branchId, mode }: { me: Me; branchId: 
         : !isReceipt && form.vendorBillId
           ? [{ vendorBillId: form.vendorBillId, amount: String(form.allocAmount || form.amount) }]
           : [];
-      const row = await api('/payments', {
+      const row = await apiOnce('/payments', {
         method: 'POST',
-        headers: { 'Idempotency-Key': `ui-pay-${Date.now()}` },
         body: JSON.stringify({
           branchId: form.branchId,
           direction: isReceipt ? 'RECEIPT' : 'PAYMENT',

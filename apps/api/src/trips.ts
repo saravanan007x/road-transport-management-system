@@ -4,7 +4,8 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { Db } from './db';
 import { Actor, actorFromRequest, branchWhere, checkUuid, requireBranch, requirePermission } from './security';
-import { DocType, nextDocumentNumber, recordActivity, runIdempotent } from './sequences';
+import { DocType, nextDocumentNumber, recordActivity } from './sequences';
+import { IdempotentClaim, inTransaction, runIdempotent } from './idempotency';
 import { generateTripDocumentPdf } from './pdf';
 import { evaluateEntityCompliance } from './maintenance';
 
@@ -707,7 +708,7 @@ export class TripsService {
     });
   }
 
-  async issueTripLrs(id: string, actor: Actor) {
+  async issueTripLrs(id: string, actor: Actor, claim?: IdempotentClaim) {
     requirePermission(actor, 'lorry_receipts.issue');
     const trip = await this.get(id, actor);
     if (!trip.vehicle || !trip.driver) {
@@ -716,7 +717,7 @@ export class TripsService {
     const activeLegs = trip.consignments.filter((l: any) => !['CANCELLED', 'TRANSFERRED'].includes(l.status));
     if (!activeLegs.length) throw new BadRequestException('No active consignments on this trip');
 
-    return this.db.$transaction(async tx => {
+    return inTransaction(this.db, claim, async tx => {
       const issued: any[] = [];
       for (const leg of activeLegs) {
         const lrs = await tx.lorryReceipt.findMany({
@@ -815,7 +816,7 @@ export class TripsService {
     res.send(buf);
   }
 
-  async dispatch(id: string, body: unknown, actor: Actor) {
+  async dispatch(id: string, body: unknown, actor: Actor, claim?: IdempotentClaim) {
     requirePermission(actor, 'trips.dispatch');
     const d = parse(dispatchSchema, body);
     const trip = await this.get(id, actor);
@@ -844,7 +845,7 @@ export class TripsService {
     const vehComp = await evaluateEntityCompliance(this.db, actor.companyId, 'VEHICLE', freshVehicle, now);
     if (!vehComp.compliant) throw new BadRequestException(`Vehicle compliance check failed: ${vehComp.blockingReasons.join('; ')}`);
 
-    return this.db.$transaction(async tx => {
+    return inTransaction(this.db, claim, async tx => {
       const depAt = d.actualDepartureAt ? new Date(d.actualDepartureAt) : new Date();
       const updated = await tx.trip.update({
         where: { id },
@@ -909,14 +910,14 @@ export class TripsService {
   }
 
   // --- Module 17 Controlled Trip Exception Operations ---
-  async replaceVehicle(id: string, body: unknown, actor: Actor) {
+  async replaceVehicle(id: string, body: unknown, actor: Actor, claim?: IdempotentClaim) {
     requirePermission(actor, 'trips.allocate');
     const d = parse(z.object({ vehicleId: z.string().uuid(), transporterId: z.string().uuid().nullish(), reason: text(500) }), body);
     const trip = await this.get(id, actor);
     if (['COMPLETED', 'CANCELLED'].includes(trip.status)) throw new BadRequestException('Cannot replace vehicle on completed or cancelled trip');
     if (!trip.driverId) throw new BadRequestException('Trip has no assigned driver');
 
-    return this.db.$transaction(async tx => {
+    return inTransaction(this.db, claim, async tx => {
       await tx.$queryRaw`SELECT id FROM "Vehicle" WHERE id = ${d.vehicleId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
       const newVehicle = await tx.vehicle.findFirst({ where: { id: d.vehicleId, companyId: actor.companyId, active: true }, include: { documents: true } });
       if (!newVehicle) throw new BadRequestException('Invalid or inactive replacement vehicle');
@@ -1051,7 +1052,7 @@ export class TripsService {
     });
   }
 
-  async completeTrip(id: string, actor: Actor) {
+  async completeTrip(id: string, actor: Actor, claim?: IdempotentClaim) {
     requirePermission(actor, 'trips.complete');
     const trip = await this.get(id, actor);
     if (!['DISPATCHED', 'IN_TRANSIT', 'AT_STOP', 'OUT_FOR_DELIVERY'].includes(trip.status)) {
@@ -1062,7 +1063,7 @@ export class TripsService {
       throw new BadRequestException(`${unresolvedLegs.length} consignment(s) still have unresolved delivery or return obligations; resolve deliveries or initiate returns before completing the trip`);
     }
 
-    return this.db.$transaction(async tx => {
+    return inTransaction(this.db, claim, async tx => {
       const now = new Date();
       const updated = await tx.trip.update({
         where: { id },
@@ -1142,24 +1143,24 @@ export class TripsController {
   @Post(':id/checklist') async checklist(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) { return this.service.saveChecklist(id, body, await actorFromRequest(this.db, req)); }
   @Post(':id/issue-lrs') async issueLrs(@Req() req: Request, @Param('id') id: string) {
     const actor = await actorFromRequest(this.db, req);
-    return runIdempotent(this.db, actor.companyId, `TRIP_ISSUE_LRS:${id}`, req.headers['idempotency-key'], () => this.service.issueTripLrs(id, actor));
+    return runIdempotent(this.db, actor, `TRIP_ISSUE_LRS:${id}`, req.headers['idempotency-key'], null, claim => this.service.issueTripLrs(id, actor, claim));
   }
   @Post(':id/documents') async genDoc(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) { return this.service.generateDocument(id, body, await actorFromRequest(this.db, req)); }
   @Get(':id/documents/:docId/pdf') async docPdf(@Req() req: Request, @Param('id') id: string, @Param('docId') docId: string, @Res() res: Response) { return this.service.downloadDocumentPdf(id, docId, await actorFromRequest(this.db, req), res); }
   @Post(':id/dispatch') async dispatch(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) {
     const actor = await actorFromRequest(this.db, req);
-    return runIdempotent(this.db, actor.companyId, `TRIP_DISPATCH:${id}`, req.headers['idempotency-key'], () => this.service.dispatch(id, body, actor));
+    return runIdempotent(this.db, actor, `TRIP_DISPATCH:${id}`, req.headers['idempotency-key'], body, claim => this.service.dispatch(id, body, actor, claim));
   }
   @Post(':id/replace-vehicle') async replaceVehicle(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) {
     const actor = await actorFromRequest(this.db, req);
-    return runIdempotent(this.db, actor.companyId, `TRIP_REPLACE_VEH:${id}`, req.headers['idempotency-key'], () => this.service.replaceVehicle(id, body, actor));
+    return runIdempotent(this.db, actor, `TRIP_REPLACE_VEH:${id}`, req.headers['idempotency-key'], body, claim => this.service.replaceVehicle(id, body, actor, claim));
   }
   @Post(':id/reassign-driver') async reassignDriver(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) { return this.service.reassignDriver(id, body, await actorFromRequest(this.db, req)); }
   @Patch(':id/reschedule') async reschedule(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) { return this.service.reschedule(id, body, await actorFromRequest(this.db, req)); }
   @Post(':id/transfer-consignment') async transfer(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) { return this.service.transferConsignment(id, body, await actorFromRequest(this.db, req)); }
   @Post(':id/complete') async complete(@Req() req: Request, @Param('id') id: string) {
     const actor = await actorFromRequest(this.db, req);
-    return runIdempotent(this.db, actor.companyId, `TRIP_COMPLETE:${id}`, req.headers['idempotency-key'], () => this.service.completeTrip(id, actor));
+    return runIdempotent(this.db, actor, `TRIP_COMPLETE:${id}`, req.headers['idempotency-key'], null, claim => this.service.completeTrip(id, actor, claim));
   }
   @Post(':id/cancel') async cancel(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) { return this.service.cancelTrip(id, body, await actorFromRequest(this.db, req)); }
 }

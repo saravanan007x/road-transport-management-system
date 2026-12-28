@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Fuel, Plus, Receipt, Search, X } from 'lucide-react';
-import { api } from '../api';
+import { api, apiOnce } from '../api';
 import { fmtDate, fmtMoney, Me, Row, StatusBadge } from '../phase2/shared';
 
 const CATEGORIES = ['DIESEL', 'PETROL', 'CNG', 'TOLL', 'FASTAG', 'LOADING_UNLOADING', 'PARKING', 'DRIVER_ALLOWANCE', 'PERMIT', 'VEHICLE_REPAIR', 'ROUTE_EXPENSE', 'WEIGHBRIDGE', 'MISCELLANEOUS'];
@@ -62,7 +62,7 @@ export function ExpensesFuelPage({ me, branchId, mode }: { me: Me; branchId: str
         receiptRef: form.receiptRef || null,
         notes: form.notes || null
       };
-      const row = await api('/expenses', { method: 'POST', headers: { 'Idempotency-Key': `ui-exp-${Date.now()}` }, body: JSON.stringify(payload) });
+      const row = await apiOnce('/expenses', { method: 'POST', body: JSON.stringify(payload) });
       setCreating(false);
       setNotice(`Expense ${row.expenseNumber} recorded`);
       refresh();

@@ -4,7 +4,8 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { Db } from './db';
 import { Actor, actorFromRequest, branchWhere, checkUuid, requireBranch, requirePermission } from './security';
-import { nextDocumentNumber, recordActivity, runIdempotent } from './sequences';
+import { nextDocumentNumber, recordActivity } from './sequences';
+import { IdempotentClaim, inTransaction, lockRows, moveCash, runIdempotent } from './idempotency';
 import { calculateMargin, formatMoney, toMicros } from './pricing';
 import { allocatePtlCosts, postJournal } from './ledger';
 import { generateVoucherPdf } from './pdf';
@@ -80,153 +81,164 @@ export class PaymentsService {
     return { items, total: items.length };
   }
 
-  async create(body: unknown, actor: Actor) {
+  async create(body: unknown, actor: Actor, claim?: IdempotentClaim) {
+    return inTransaction(this.db, claim, tx => this.createInTransaction(tx, body, actor));
+  }
+
+  /** Posts a payment inside a caller's transaction, so a source record can be settled atomically with it. */
+  async createInTransaction(tx: Prisma.TransactionClient, body: unknown, actor: Actor) {
     requirePermission(actor, 'payments.write');
     const d = parse(createPaymentSchema, body);
-    const branch = await this.db.branch.findFirst({ where: { id: d.branchId, companyId: actor.companyId, active: true } });
+    const branch = await tx.branch.findFirst({ where: { id: d.branchId, companyId: actor.companyId, active: true } });
     if (!branch) throw new BadRequestException('Invalid branch');
     requireBranch(actor, branch.id);
     if (d.partyType === 'CUSTOMER' && !d.customerId) throw new BadRequestException('customerId is required');
     if (d.partyType === 'TRANSPORTER' && !d.transporterId) throw new BadRequestException('transporterId is required');
 
+    // Party ids come from the request, so each one must belong to the actor's company
+    if (d.customerId && !(await tx.customer.count({ where: { id: d.customerId, companyId: actor.companyId } }))) throw new BadRequestException('Invalid customer');
+    if (d.transporterId && !(await tx.transporter.count({ where: { id: d.transporterId, companyId: actor.companyId } }))) throw new BadRequestException('Invalid transporter');
+    if (d.driverId && !(await tx.driver.count({ where: { id: d.driverId, companyId: actor.companyId } }))) throw new BadRequestException('Invalid driver');
+
     const totalM = toMicros(d.amount);
     const allocSumM = d.allocations.reduce((s, a) => s + toMicros(a.amount), 0n);
     if (allocSumM > totalM) throw new BadRequestException('Total allocations cannot exceed payment amount');
 
-    return this.db.$transaction(async tx => {
-      await tx.$queryRaw`SELECT id FROM "CashBankAccount" WHERE id = ${d.cashBankAccountId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
-      const acc = await tx.cashBankAccount.findFirst({ where: { id: d.cashBankAccountId, companyId: actor.companyId, active: true } });
-      if (!acc) throw new BadRequestException('Invalid cash/bank account');
+    await lockRows(tx, 'CashBankAccount', actor.companyId, [d.cashBankAccountId]);
+    const acc = await tx.cashBankAccount.findFirst({ where: { id: d.cashBankAccountId, companyId: actor.companyId, active: true } });
+    if (!acc) throw new BadRequestException('Invalid cash/bank account');
 
-      const payDate = d.paymentDate ? new Date(d.paymentDate) : new Date();
-      const seq = await nextDocumentNumber(tx, actor.companyId, d.direction === 'RECEIPT' ? 'RECEIPT' : 'PAYMENT', { branchId: branch.id, branchCode: branch.code, date: payDate });
+    const payDate = d.paymentDate ? new Date(d.paymentDate) : new Date();
+    const seq = await nextDocumentNumber(tx, actor.companyId, d.direction === 'RECEIPT' ? 'RECEIPT' : 'PAYMENT', { branchId: branch.id, branchCode: branch.code, date: payDate });
 
-      // Validate & lock target invoices or vendor bills before allocating
-      for (const a of d.allocations) {
-        const aM = toMicros(a.amount);
-        if (d.direction === 'RECEIPT' && a.invoiceId) {
-          await tx.$queryRaw`SELECT id FROM "FreightInvoice" WHERE id = ${a.invoiceId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
-          const inv = await tx.freightInvoice.findFirst({ where: { id: a.invoiceId, companyId: actor.companyId, customerId: d.customerId! } });
-          if (!inv || !['FINALIZED', 'PARTIALLY_PAID'].includes(inv.status)) throw new BadRequestException('Invoice is not open for payment allocation');
-          const balM = toMicros(inv.balanceAmount.toString());
-          if (aM > balM) throw new BadRequestException(`Allocation (${formatMoney(aM)}) exceeds invoice ${inv.invoiceNumber} outstanding balance (${formatMoney(balM)})`);
-          const newPaid = toMicros(inv.paidAmount.toString()) + aM;
-          const newBal = balM - aM;
-          await tx.freightInvoice.update({ where: { id: inv.id }, data: { paidAmount: formatMoney(newPaid), balanceAmount: formatMoney(newBal), status: newBal === 0n ? 'PAID' : 'PARTIALLY_PAID' } });
-        } else if (d.direction === 'PAYMENT' && a.vendorBillId) {
-          await tx.$queryRaw`SELECT id FROM "VendorBill" WHERE id = ${a.vendorBillId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
-          const bill = await tx.vendorBill.findFirst({ where: { id: a.vendorBillId, companyId: actor.companyId, transporterId: d.transporterId! } });
-          if (!bill || !['APPROVED', 'PARTIALLY_PAID'].includes(bill.status)) throw new BadRequestException('Vendor bill is not approved/open for payment');
-          const balM = toMicros(bill.balanceAmount.toString());
-          if (aM > balM) throw new BadRequestException(`Allocation (${formatMoney(aM)}) exceeds vendor bill ${bill.billNumber} balance (${formatMoney(balM)})`);
-          const newPaid = toMicros(bill.paidAmount.toString()) + aM;
-          const newBal = balM - aM;
-          await tx.vendorBill.update({ where: { id: bill.id }, data: { paidAmount: formatMoney(newPaid), balanceAmount: formatMoney(newBal), status: newBal === 0n ? 'PAID' : 'PARTIALLY_PAID' } });
-        } else {
-          throw new BadRequestException('Invalid allocation target for payment direction');
-        }
+    // Validate & lock target invoices or vendor bills before allocating
+    await lockRows(tx, 'FreightInvoice', actor.companyId, d.allocations.map(a => a.invoiceId));
+    await lockRows(tx, 'VendorBill', actor.companyId, d.allocations.map(a => a.vendorBillId));
+    for (const a of d.allocations) {
+      const aM = toMicros(a.amount);
+      if (d.direction === 'RECEIPT' && a.invoiceId) {
+        const inv = await tx.freightInvoice.findFirst({ where: { id: a.invoiceId, companyId: actor.companyId, customerId: d.customerId! } });
+        if (!inv || !['FINALIZED', 'PARTIALLY_PAID'].includes(inv.status)) throw new BadRequestException('Invoice is not open for payment allocation');
+        const balM = toMicros(inv.balanceAmount.toString());
+        if (aM > balM) throw new BadRequestException(`Allocation (${formatMoney(aM)}) exceeds invoice ${inv.invoiceNumber} outstanding balance (${formatMoney(balM)})`);
+        const newPaid = toMicros(inv.paidAmount.toString()) + aM;
+        const newBal = balM - aM;
+        await tx.freightInvoice.update({ where: { id: inv.id }, data: { paidAmount: formatMoney(newPaid), balanceAmount: formatMoney(newBal), status: newBal === 0n ? 'PAID' : 'PARTIALLY_PAID' } });
+      } else if (d.direction === 'PAYMENT' && a.vendorBillId) {
+        const bill = await tx.vendorBill.findFirst({ where: { id: a.vendorBillId, companyId: actor.companyId, transporterId: d.transporterId! } });
+        if (!bill || !['APPROVED', 'PARTIALLY_PAID'].includes(bill.status)) throw new BadRequestException('Vendor bill is not approved/open for payment');
+        const balM = toMicros(bill.balanceAmount.toString());
+        if (aM > balM) throw new BadRequestException(`Allocation (${formatMoney(aM)}) exceeds vendor bill ${bill.billNumber} balance (${formatMoney(balM)})`);
+        const newPaid = toMicros(bill.paidAmount.toString()) + aM;
+        const newBal = balM - aM;
+        await tx.vendorBill.update({ where: { id: bill.id }, data: { paidAmount: formatMoney(newPaid), balanceAmount: formatMoney(newBal), status: newBal === 0n ? 'PAID' : 'PARTIALLY_PAID' } });
+      } else {
+        throw new BadRequestException('Invalid allocation target for payment direction');
       }
+    }
 
-      // For customer refund, verify sufficient unapplied customer credit exists
-      if (d.direction === 'REFUND' && d.partyType === 'CUSTOMER') {
-        const unappliedRows = await tx.paymentTransaction.findMany({ where: { companyId: actor.companyId, customerId: d.customerId!, direction: 'RECEIPT', unappliedAmount: { gt: 0 } } });
-        const availM = unappliedRows.reduce((s, r) => s + toMicros(r.unappliedAmount.toString()), 0n);
-        if (totalM > availM) throw new BadRequestException(`Refund (${formatMoney(totalM)}) exceeds customer unapplied advance/overpayment balance (${formatMoney(availM)})`);
-        let rem = totalM;
-        for (const r of unappliedRows) {
-          if (rem <= 0n) break;
-          const rUn = toMicros(r.unappliedAmount.toString());
-          const take = rUn < rem ? rUn : rem;
-          await tx.paymentTransaction.update({ where: { id: r.id }, data: { unappliedAmount: formatMoney(rUn - take), allocatedAmount: formatMoney(toMicros(r.allocatedAmount.toString()) + take) } });
-          rem -= take;
-        }
+    // For customer refund, verify sufficient unapplied customer credit exists
+    if (d.direction === 'REFUND' && d.partyType === 'CUSTOMER') {
+      const creditWhere = { companyId: actor.companyId, customerId: d.customerId!, direction: 'RECEIPT', unappliedAmount: { gt: 0 } };
+      const candidates = await tx.paymentTransaction.findMany({ where: creditWhere, select: { id: true } });
+      await lockRows(tx, 'PaymentTransaction', actor.companyId, candidates.map(r => r.id));
+      const unappliedRows = await tx.paymentTransaction.findMany({ where: { ...creditWhere, id: { in: candidates.map(r => r.id) } }, orderBy: [{ paymentDate: 'asc' }, { id: 'asc' }] });
+      const availM = unappliedRows.reduce((s, r) => s + toMicros(r.unappliedAmount.toString()), 0n);
+      if (totalM > availM) throw new BadRequestException(`Refund (${formatMoney(totalM)}) exceeds customer unapplied advance/overpayment balance (${formatMoney(availM)})`);
+      let rem = totalM;
+      for (const r of unappliedRows) {
+        if (rem <= 0n) break;
+        const rUn = toMicros(r.unappliedAmount.toString());
+        const take = rUn < rem ? rUn : rem;
+        await tx.paymentTransaction.update({ where: { id: r.id }, data: { unappliedAmount: formatMoney(rUn - take), allocatedAmount: formatMoney(toMicros(r.allocatedAmount.toString()) + take) } });
+        rem -= take;
       }
+    }
 
-      const unappliedM = d.direction === 'REFUND' ? 0n : totalM - allocSumM;
-      const payment = await tx.paymentTransaction.create({
-        data: {
-          companyId: actor.companyId,
-          branchId: branch.id,
-          voucherNumber: seq.number,
-          direction: d.direction,
-          partyType: d.partyType,
-          customerId: d.customerId || null,
-          transporterId: d.transporterId || null,
-          driverId: d.driverId || null,
-          cashBankAccountId: acc.id,
-          paymentMethod: d.paymentMethod,
-          paymentDate: payDate,
-          referenceNumber: d.referenceNumber || null,
-          amount: formatMoney(totalM),
-          allocatedAmount: formatMoney(d.direction === 'REFUND' ? totalM : allocSumM),
-          unappliedAmount: formatMoney(unappliedM),
-          clearanceStatus: d.paymentMethod === 'CHEQUE' ? 'RECORDED' : 'CLEARED',
-          externalExecutionStatus: d.externalExecutionStatus,
-          notes: d.notes || null,
-          createdById: actor.id,
-          approvedById: actor.id,
-          allocations: d.allocations.length
-            ? { create: d.allocations.map(a => ({ invoiceId: a.invoiceId || null, vendorBillId: a.vendorBillId || null, amount: formatMoney(toMicros(a.amount)) })) }
-            : undefined
-        },
-        include: { allocations: true }
-      });
-
-      const balDelta = d.direction === 'RECEIPT' ? totalM : -totalM;
-      await tx.cashBankAccount.update({ where: { id: acc.id }, data: { currentBalance: formatMoney(toMicros(acc.currentBalance.toString()) + balDelta) } });
-
-      // Double-entry ledger posting
-      if (d.direction === 'RECEIPT') {
-        await postJournal(tx, actor, {
-          entryDate: payDate,
-          sourceType: 'PAYMENT_TRANSACTION',
-          sourceId: payment.id,
-          postingKey: 'POST',
-          narration: `Customer receipt ${payment.voucherNumber}`,
-          lines: [
-            { accountCode: acc.ledgerAccountCode, debit: formatMoney(totalM), branchId: branch.id, description: `Receipt via ${d.paymentMethod}` },
-            ...(allocSumM > 0n ? [{ accountCode: '1200', credit: formatMoney(allocSumM), branchId: branch.id, partyType: 'CUSTOMER', partyId: d.customerId, description: `Invoice receipt allocation` }] : []),
-            ...(unappliedM > 0n ? [{ accountCode: '2300', credit: formatMoney(unappliedM), branchId: branch.id, partyType: 'CUSTOMER', partyId: d.customerId, description: `Unapplied customer advance / overpayment` }] : [])
-          ]
-        });
-      } else if (d.direction === 'PAYMENT') {
-        await postJournal(tx, actor, {
-          entryDate: payDate,
-          sourceType: 'PAYMENT_TRANSACTION',
-          sourceId: payment.id,
-          postingKey: 'POST',
-          narration: `Vendor payment ${payment.voucherNumber}`,
-          lines: [
-            { accountCode: '2100', debit: formatMoney(totalM), branchId: branch.id, partyType: 'TRANSPORTER', partyId: d.transporterId, description: `Payment to transporter` },
-            { accountCode: acc.ledgerAccountCode, credit: formatMoney(totalM), branchId: branch.id, description: `Paid via ${d.paymentMethod}` }
-          ]
-        });
-      } else if (d.direction === 'REFUND') {
-        await postJournal(tx, actor, {
-          entryDate: payDate,
-          sourceType: 'PAYMENT_TRANSACTION',
-          sourceId: payment.id,
-          postingKey: 'POST',
-          narration: `Customer refund ${payment.voucherNumber}`,
-          lines: [
-            { accountCode: '2300', debit: formatMoney(totalM), branchId: branch.id, partyType: 'CUSTOMER', partyId: d.customerId, description: `Refund of customer overpayment/advance` },
-            { accountCode: acc.ledgerAccountCode, credit: formatMoney(totalM), branchId: branch.id, description: `Refunded via ${d.paymentMethod}` }
-          ]
-        });
-      }
-
-      await recordActivity(tx, actor, 'PAYMENT', payment.id, 'CREATE', { note: `${d.direction} ${payment.voucherNumber}: ${formatMoney(totalM)} (${formatMoney(allocSumM)} allocated, ${formatMoney(unappliedM)} unapplied)` });
-      return payment;
+    const unappliedM = d.direction === 'REFUND' ? 0n : totalM - allocSumM;
+    const payment = await tx.paymentTransaction.create({
+      data: {
+        companyId: actor.companyId,
+        branchId: branch.id,
+        voucherNumber: seq.number,
+        direction: d.direction,
+        partyType: d.partyType,
+        customerId: d.customerId || null,
+        transporterId: d.transporterId || null,
+        driverId: d.driverId || null,
+        cashBankAccountId: acc.id,
+        paymentMethod: d.paymentMethod,
+        paymentDate: payDate,
+        referenceNumber: d.referenceNumber || null,
+        amount: formatMoney(totalM),
+        allocatedAmount: formatMoney(d.direction === 'REFUND' ? totalM : allocSumM),
+        unappliedAmount: formatMoney(unappliedM),
+        clearanceStatus: d.paymentMethod === 'CHEQUE' ? 'RECORDED' : 'CLEARED',
+        externalExecutionStatus: d.externalExecutionStatus,
+        notes: d.notes || null,
+        createdById: actor.id,
+        approvedById: actor.id,
+        allocations: d.allocations.length
+          ? { create: d.allocations.map(a => ({ invoiceId: a.invoiceId || null, vendorBillId: a.vendorBillId || null, amount: formatMoney(toMicros(a.amount)) })) }
+          : undefined
+      },
+      include: { allocations: true }
     });
+
+    const balDelta = d.direction === 'RECEIPT' ? totalM : -totalM;
+    await moveCash(tx, actor.companyId, acc.id, balDelta);
+
+    // Double-entry ledger posting
+    if (d.direction === 'RECEIPT') {
+      await postJournal(tx, actor, {
+        entryDate: payDate,
+        sourceType: 'PAYMENT_TRANSACTION',
+        sourceId: payment.id,
+        postingKey: 'POST',
+        narration: `Customer receipt ${payment.voucherNumber}`,
+        lines: [
+          { accountCode: acc.ledgerAccountCode, debit: formatMoney(totalM), branchId: branch.id, description: `Receipt via ${d.paymentMethod}` },
+          ...(allocSumM > 0n ? [{ accountCode: '1200', credit: formatMoney(allocSumM), branchId: branch.id, partyType: 'CUSTOMER', partyId: d.customerId, description: `Invoice receipt allocation` }] : []),
+          ...(unappliedM > 0n ? [{ accountCode: '2300', credit: formatMoney(unappliedM), branchId: branch.id, partyType: 'CUSTOMER', partyId: d.customerId, description: `Unapplied customer advance / overpayment` }] : [])
+        ]
+      });
+    } else if (d.direction === 'PAYMENT') {
+      await postJournal(tx, actor, {
+        entryDate: payDate,
+        sourceType: 'PAYMENT_TRANSACTION',
+        sourceId: payment.id,
+        postingKey: 'POST',
+        narration: `Vendor payment ${payment.voucherNumber}`,
+        lines: [
+          { accountCode: '2100', debit: formatMoney(totalM), branchId: branch.id, partyType: 'TRANSPORTER', partyId: d.transporterId, description: `Payment to transporter` },
+          { accountCode: acc.ledgerAccountCode, credit: formatMoney(totalM), branchId: branch.id, description: `Paid via ${d.paymentMethod}` }
+        ]
+      });
+    } else if (d.direction === 'REFUND') {
+      await postJournal(tx, actor, {
+        entryDate: payDate,
+        sourceType: 'PAYMENT_TRANSACTION',
+        sourceId: payment.id,
+        postingKey: 'POST',
+        narration: `Customer refund ${payment.voucherNumber}`,
+        lines: [
+          { accountCode: '2300', debit: formatMoney(totalM), branchId: branch.id, partyType: 'CUSTOMER', partyId: d.customerId, description: `Refund of customer overpayment/advance` },
+          { accountCode: acc.ledgerAccountCode, credit: formatMoney(totalM), branchId: branch.id, description: `Refunded via ${d.paymentMethod}` }
+        ]
+      });
+    }
+
+    await recordActivity(tx, actor, 'PAYMENT', payment.id, 'CREATE', { note: `${d.direction} ${payment.voucherNumber}: ${formatMoney(totalM)} (${formatMoney(allocSumM)} allocated, ${formatMoney(unappliedM)} unapplied)` });
+    return payment;
   }
 
-  async allocateUnapplied(id: string, body: unknown, actor: Actor) {
+  async allocateUnapplied(id: string, body: unknown, actor: Actor, claim?: IdempotentClaim) {
     requirePermission(actor, 'payments.write');
     checkUuid(id);
     const d = parse(allocateSchema, body);
 
-    return this.db.$transaction(async tx => {
-      await tx.$queryRaw`SELECT id FROM "PaymentTransaction" WHERE id = ${id} AND "companyId" = ${actor.companyId} FOR UPDATE`;
+    return inTransaction(this.db, claim, async tx => {
+      await lockRows(tx, 'PaymentTransaction', actor.companyId, [id]);
       const pay = await tx.paymentTransaction.findFirst({ where: { id, companyId: actor.companyId } });
       if (!pay) throw new NotFoundException();
       requireBranch(actor, pay.branchId);
@@ -235,24 +247,25 @@ export class PaymentsService {
       const reqM = d.allocations.reduce((s, a) => s + toMicros(a.amount), 0n);
       if (reqM > unappliedM) throw new BadRequestException(`Requested allocation (${formatMoney(reqM)}) exceeds unapplied balance (${formatMoney(unappliedM)})`);
 
+      await lockRows(tx, 'FreightInvoice', actor.companyId, d.allocations.map(a => a.invoiceId));
+      await lockRows(tx, 'VendorBill', actor.companyId, d.allocations.map(a => a.vendorBillId));
+      const allocationIds: string[] = [];
       for (const a of d.allocations) {
         const aM = toMicros(a.amount);
         if (pay.direction === 'RECEIPT' && a.invoiceId) {
-          await tx.$queryRaw`SELECT id FROM "FreightInvoice" WHERE id = ${a.invoiceId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
           const inv = await tx.freightInvoice.findFirst({ where: { id: a.invoiceId, companyId: actor.companyId, customerId: pay.customerId! } });
           if (!inv || !['FINALIZED', 'PARTIALLY_PAID'].includes(inv.status)) throw new BadRequestException('Invoice is not open for allocation');
           const balM = toMicros(inv.balanceAmount.toString());
           if (aM > balM) throw new BadRequestException(`Allocation exceeds invoice ${inv.invoiceNumber} balance`);
           await tx.freightInvoice.update({ where: { id: inv.id }, data: { paidAmount: formatMoney(toMicros(inv.paidAmount.toString()) + aM), balanceAmount: formatMoney(balM - aM), status: balM - aM === 0n ? 'PAID' : 'PARTIALLY_PAID' } });
-          await tx.paymentAllocation.create({ data: { paymentId: pay.id, invoiceId: inv.id, amount: formatMoney(aM) } });
+          allocationIds.push((await tx.paymentAllocation.create({ data: { paymentId: pay.id, invoiceId: inv.id, amount: formatMoney(aM) } })).id);
         } else if (pay.direction === 'PAYMENT' && a.vendorBillId) {
-          await tx.$queryRaw`SELECT id FROM "VendorBill" WHERE id = ${a.vendorBillId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
           const bill = await tx.vendorBill.findFirst({ where: { id: a.vendorBillId, companyId: actor.companyId, transporterId: pay.transporterId! } });
           if (!bill || !['APPROVED', 'PARTIALLY_PAID'].includes(bill.status)) throw new BadRequestException('Vendor bill is not open');
           const balM = toMicros(bill.balanceAmount.toString());
           if (aM > balM) throw new BadRequestException(`Allocation exceeds vendor bill ${bill.billNumber} balance`);
           await tx.vendorBill.update({ where: { id: bill.id }, data: { paidAmount: formatMoney(toMicros(bill.paidAmount.toString()) + aM), balanceAmount: formatMoney(balM - aM), status: balM - aM === 0n ? 'PAID' : 'PARTIALLY_PAID' } });
-          await tx.paymentAllocation.create({ data: { paymentId: pay.id, vendorBillId: bill.id, amount: formatMoney(aM) } });
+          allocationIds.push((await tx.paymentAllocation.create({ data: { paymentId: pay.id, vendorBillId: bill.id, amount: formatMoney(aM) } })).id);
         } else {
           throw new BadRequestException('Invalid allocation target');
         }
@@ -263,7 +276,7 @@ export class PaymentsService {
           entryDate: new Date(),
           sourceType: 'PAYMENT_ALLOCATION',
           sourceId: pay.id,
-          postingKey: `ALLOC_${Date.now()}`,
+          postingKey: `ALLOC_${allocationIds[0]}`,
           narration: `Applied customer advance from ${pay.voucherNumber}`,
           lines: [
             { accountCode: '2300', debit: formatMoney(reqM), branchId: pay.branchId, partyType: 'CUSTOMER', partyId: pay.customerId, description: `Apply unapplied advance` },
@@ -501,23 +514,24 @@ export class PaymentsService {
     };
   }
 
-  async closeTripFinancially(tripId: string, body: { notes?: string; ptlAllocationMethod?: string }, actor: Actor) {
+  async closeTripFinancially(tripId: string, body: { notes?: string; ptlAllocationMethod?: string }, actor: Actor, claim?: IdempotentClaim) {
     requirePermission(actor, 'trips.financial_close');
     checkUuid(tripId);
-    const trip = await this.db.trip.findFirst({
-      where: { id: tripId, companyId: actor.companyId },
-      include: { expenses: true, driverSettlements: true }
-    });
-    if (!trip) throw new NotFoundException();
-    requireBranch(actor, trip.branchId);
-    if (trip.financialSettlementStatus === 'CLOSED') return trip;
+    return inTransaction(this.db, claim, async tx => {
+      await lockRows(tx, 'Trip', actor.companyId, [tripId]);
+      const trip = await tx.trip.findFirst({
+        where: { id: tripId, companyId: actor.companyId },
+        include: { expenses: true, driverSettlements: true }
+      });
+      if (!trip) throw new NotFoundException();
+      requireBranch(actor, trip.branchId);
+      if (trip.financialSettlementStatus === 'CLOSED') return trip;
 
-    const pendingExpenses = trip.expenses.filter(e => !e.isEstimate && ['DRAFT', 'PENDING_APPROVAL'].includes(e.status));
-    if (pendingExpenses.length > 0) {
-      throw new BadRequestException(`${pendingExpenses.length} trip expense(s) are still pending approval; approve or reject them before financial closure`);
-    }
+      const pendingExpenses = trip.expenses.filter(e => !e.isEstimate && ['DRAFT', 'PENDING_APPROVAL'].includes(e.status));
+      if (pendingExpenses.length > 0) {
+        throw new BadRequestException(`${pendingExpenses.length} trip expense(s) are still pending approval; approve or reject them before financial closure`);
+      }
 
-    return this.db.$transaction(async tx => {
       const updated = await tx.trip.update({
         where: { id: tripId },
         data: {
@@ -540,9 +554,12 @@ export class PaymentsController {
   @Get() async list(@Req() req: Request, @Query() q: Record<string, string>) { return this.service.list(await actorFromRequest(this.db, req), q); }
   @Post() async create(@Req() req: Request, @Body() body: unknown) {
     const actor = await actorFromRequest(this.db, req);
-    return runIdempotent(this.db, actor.companyId, 'PAYMENT_CREATE', req.headers['idempotency-key'], () => this.service.create(body, actor));
+    return runIdempotent(this.db, actor, 'PAYMENT_CREATE', req.headers['idempotency-key'], body, claim => this.service.create(body, actor, claim));
   }
-  @Post(':id/allocate') async allocate(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) { return this.service.allocateUnapplied(id, body, await actorFromRequest(this.db, req)); }
+  @Post(':id/allocate') async allocate(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) { 
+    const actor = await actorFromRequest(this.db, req);
+    return runIdempotent(this.db, actor, `PAYMENT_ALLOCATE:${id}`, req.headers['idempotency-key'], body, claim => this.service.allocateUnapplied(id, body, actor, claim));
+  }
   @Patch(':id/clearance') async clearance(@Req() req: Request, @Param('id') id: string, @Body() body: { clearanceStatus: string }) { return this.service.updateClearance(id, body?.clearanceStatus, await actorFromRequest(this.db, req)); }
   @Get(':id/pdf') async pdf(@Req() req: Request, @Param('id') id: string, @Res() res: Response) { return this.service.voucherPdf(id, await actorFromRequest(this.db, req), res); }
 }
@@ -555,6 +572,6 @@ export class FinanceReportsController {
   @Get('trips/:tripId/summary') async tripSummary(@Req() req: Request, @Param('tripId') id: string, @Query('method') method?: string) { return this.service.tripFinancialSummary(id, await actorFromRequest(this.db, req), method); }
   @Post('trips/:tripId/close') async closeTrip(@Req() req: Request, @Param('tripId') id: string, @Body() body: any) {
     const actor = await actorFromRequest(this.db, req);
-    return runIdempotent(this.db, actor.companyId, `TRIP_FIN_CLOSE:${id}`, req.headers['idempotency-key'], () => this.service.closeTripFinancially(id, body || {}, actor));
+    return runIdempotent(this.db, actor, `TRIP_FIN_CLOSE:${id}`, req.headers['idempotency-key'], body, claim => this.service.closeTripFinancially(id, body || {}, actor, claim));
   }
 }

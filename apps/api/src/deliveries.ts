@@ -4,7 +4,8 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { Db } from './db';
 import { Actor, actorFromRequest, branchWhere, checkUuid, requireBranch, requirePermission } from './security';
-import { nextDocumentNumber, recordActivity, runIdempotent } from './sequences';
+import { nextDocumentNumber, recordActivity } from './sequences';
+import { IdempotentClaim, inTransaction, runIdempotent } from './idempotency';
 import { generateDeliveryAcknowledgementPdf } from './pdf';
 
 const text = (n = 200) => z.string().trim().min(1).max(n);
@@ -134,11 +135,11 @@ export class DeliveriesService {
     return { ...row, activities };
   }
 
-  async create(body: unknown, actor: Actor) {
+  async create(body: unknown, actor: Actor, claim?: IdempotentClaim) {
     requirePermission(actor, 'deliveries.write');
     const d = parse(createDeliverySchema, body);
 
-    return this.db.$transaction(async tx => {
+    return inTransaction(this.db, claim, async tx => {
       // Lock consignment leg row to prevent concurrent over-delivery races
       await tx.$queryRaw`SELECT id FROM "TripConsignment" WHERE id = ${d.tripConsignmentId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
 
@@ -288,7 +289,7 @@ export class DeliveriesController {
   @Get() async list(@Req() req: Request, @Query() q: Record<string, string>) { return this.service.list(await actorFromRequest(this.db, req), q); }
   @Post() async create(@Req() req: Request, @Body() body: unknown) {
     const actor = await actorFromRequest(this.db, req);
-    return runIdempotent(this.db, actor.companyId, 'DELIVERY_CONFIRM', req.headers['idempotency-key'], () => this.service.create(body, actor));
+    return runIdempotent(this.db, actor, 'DELIVERY_CONFIRM', req.headers['idempotency-key'], body, claim => this.service.create(body, actor, claim));
   }
   @Get(':id') async get(@Req() req: Request, @Param('id') id: string) { return this.service.get(id, await actorFromRequest(this.db, req)); }
   @Patch(':id/pod-verify') async verifyPod(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) { return this.service.verifyPod(id, body, await actorFromRequest(this.db, req)); }

@@ -4,7 +4,8 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { Db } from './db';
 import { Actor, actorFromRequest, branchWhere, checkUuid, requireBranch, requirePermission } from './security';
-import { DocType, nextDocumentNumber, recordActivity, runIdempotent } from './sequences';
+import { DocType, nextDocumentNumber, recordActivity } from './sequences';
+import { IdempotentClaim, inTransaction, lockRows, runIdempotent } from './idempotency';
 import { formatMoney, pctOf, toMicros } from './pricing';
 import { assertMakerChecker, postJournal, reverseJournal } from './ledger';
 import { generateInvoicePdf } from './pdf';
@@ -177,7 +178,7 @@ export class InvoicingService {
     }
   }
 
-  async create(body: unknown, actor: Actor) {
+  async create(body: unknown, actor: Actor, claim?: IdempotentClaim) {
     requirePermission(actor, 'invoices.write');
     const d = parse(createInvoiceSchema, body);
     const branch = await this.db.branch.findFirst({ where: { id: d.branchId, companyId: actor.companyId, active: true } });
@@ -211,26 +212,6 @@ export class InvoicingService {
       if (cnt !== refTripIds.length) throw new BadRequestException('Invalid trip reference in invoice lines');
     }
 
-    // Prevent duplicate invoicing of the same booking or consignment on active TAX_INVOICEs
-    if (d.invoiceType === 'TAX_INVOICE') {
-      const cnIds = d.lines.map(l => l.consignmentId).filter(Boolean) as string[];
-      if (cnIds.length) {
-        const dupCn = await this.db.freightInvoiceLine.findFirst({
-          where: { consignmentId: { in: cnIds }, invoice: { companyId: actor.companyId, invoiceType: 'TAX_INVOICE', status: { not: 'CANCELLED' } } },
-          include: { invoice: { select: { invoiceNumber: true } } }
-        });
-        if (dupCn) throw new ConflictException(`Consignment already invoiced on ${dupCn.invoice.invoiceNumber}`);
-      }
-      const bkgIds = d.lines.filter(l => l.bookingId && !l.consignmentId).map(l => l.bookingId!) as string[];
-      if (bkgIds.length) {
-        const dupBkg = await this.db.freightInvoiceLine.findFirst({
-          where: { bookingId: { in: bkgIds }, consignmentId: null, invoice: { companyId: actor.companyId, invoiceType: 'TAX_INVOICE', status: { not: 'CANCELLED' } } },
-          include: { invoice: { select: { invoiceNumber: true } } }
-        });
-        if (dupBkg) throw new ConflictException(`Booking already invoiced on ${dupBkg.invoice.invoiceNumber}`);
-      }
-    }
-
     const totals = computeInvoiceTotals({ lines: d.lines, taxTreatment: d.taxTreatment, taxRatePct: d.taxRatePct, advanceApplied: d.advanceApplied });
     const company = await this.db.company.findUniqueOrThrow({ where: { id: actor.companyId } });
     const primaryBank = await this.db.cashBankAccount.findFirst({ where: { companyId: actor.companyId, accountType: 'BANK', active: true } });
@@ -238,7 +219,29 @@ export class InvoicingService {
     const docType: DocType = d.invoiceType === 'PRO_FORMA' ? 'PRO_FORMA' : d.invoiceType === 'CREDIT_NOTE' ? 'CREDIT_NOTE' : d.invoiceType === 'DEBIT_NOTE' ? 'DEBIT_NOTE' : 'INVOICE';
     const invDate = d.invoiceDate ? new Date(d.invoiceDate) : new Date();
 
-    return this.db.$transaction(async tx => {
+    return inTransaction(this.db, claim, async tx => {
+      // Prevent duplicate invoicing of the same booking or consignment on active TAX_INVOICEs
+      if (d.invoiceType === 'TAX_INVOICE') {
+        await lockRows(tx, 'Booking', actor.companyId, refBookingIds);
+        await lockRows(tx, 'Consignment', actor.companyId, refCnIds);
+        const cnIds = d.lines.map(l => l.consignmentId).filter(Boolean) as string[];
+        if (cnIds.length) {
+          const dupCn = await tx.freightInvoiceLine.findFirst({
+            where: { consignmentId: { in: cnIds }, invoice: { companyId: actor.companyId, invoiceType: 'TAX_INVOICE', status: { not: 'CANCELLED' } } },
+            include: { invoice: { select: { invoiceNumber: true } } }
+          });
+          if (dupCn) throw new ConflictException(`Consignment already invoiced on ${dupCn.invoice.invoiceNumber}`);
+        }
+        const bkgIds = d.lines.filter(l => l.bookingId && !l.consignmentId).map(l => l.bookingId!) as string[];
+        if (bkgIds.length) {
+          const dupBkg = await tx.freightInvoiceLine.findFirst({
+            where: { bookingId: { in: bkgIds }, consignmentId: null, invoice: { companyId: actor.companyId, invoiceType: 'TAX_INVOICE', status: { not: 'CANCELLED' } } },
+            include: { invoice: { select: { invoiceNumber: true } } }
+          });
+          if (dupBkg) throw new ConflictException(`Booking already invoiced on ${dupBkg.invoice.invoiceNumber}`);
+        }
+      }
+
       if (d.invoiceType === 'TAX_INVOICE') {
         await this.checkBillingPolicy(tx, actor.companyId, d.lines);
       }
@@ -298,13 +301,15 @@ export class InvoicingService {
     });
   }
 
-  async finalize(id: string, actor: Actor) {
+  async finalize(id: string, actor: Actor, claim?: IdempotentClaim) {
     requirePermission(actor, 'invoices.finalize');
-    const inv = await this.get(id, actor);
-    if (inv.status === 'FINALIZED' || inv.status === 'PAID') return inv;
-    if (!['DRAFT', 'PENDING_APPROVAL'].includes(inv.status)) throw new BadRequestException(`Cannot finalize invoice in status ${inv.status}`);
+    await this.get(id, actor);
+    return inTransaction(this.db, claim, async tx => {
+      await lockRows(tx, 'FreightInvoice', actor.companyId, [id]);
+      const inv = await tx.freightInvoice.findUniqueOrThrow({ where: { id }, include: { lines: true } });
+      if (inv.status === 'FINALIZED' || inv.status === 'PAID') return inv;
+      if (!['DRAFT', 'PENDING_APPROVAL'].includes(inv.status)) throw new BadRequestException(`Cannot finalize invoice in status ${inv.status}`);
 
-    return this.db.$transaction(async tx => {
       await assertMakerChecker(tx, actor.companyId, actor, inv.createdById);
       if (inv.invoiceType === 'TAX_INVOICE') {
         await this.checkBillingPolicy(tx, actor.companyId, inv.lines);
@@ -331,6 +336,7 @@ export class InvoicingService {
           ]
         });
       } else if (inv.invoiceType === 'CREDIT_NOTE') {
+        await lockRows(tx, 'FreightInvoice', actor.companyId, [inv.originalInvoiceId]);
         await postJournal(tx, actor, {
           entryDate: inv.invoiceDate,
           sourceType: 'FREIGHT_INVOICE',
@@ -370,13 +376,15 @@ export class InvoicingService {
   async cancel(id: string, reason: string, actor: Actor) {
     requirePermission(actor, 'invoices.cancel');
     if (!reason?.trim()) throw new BadRequestException('Cancellation reason is required');
-    const inv = await this.get(id, actor);
-    if (inv.status === 'CANCELLED') throw new BadRequestException('Invoice is already cancelled');
-    if (toMicros(inv.paidAmount.toString()) > 0n) {
-      throw new BadRequestException('Cannot cancel an invoice with recorded payments; issue a Credit Note instead');
-    }
-
+    await this.get(id, actor);
     return this.db.$transaction(async tx => {
+      await lockRows(tx, 'FreightInvoice', actor.companyId, [id]);
+      const inv = await tx.freightInvoice.findUniqueOrThrow({ where: { id } });
+      if (inv.status === 'CANCELLED') throw new BadRequestException('Invoice is already cancelled');
+      if (toMicros(inv.paidAmount.toString()) > 0n) {
+        throw new BadRequestException('Cannot cancel an invoice with recorded payments; issue a Credit Note instead');
+      }
+
       if (['FINALIZED', 'PARTIALLY_PAID'].includes(inv.status) && inv.invoiceType !== 'PRO_FORMA') {
         await reverseJournal(tx, actor, 'FREIGHT_INVOICE', id, 'FINALIZE', 'CANCEL', reason.trim());
       }
@@ -406,12 +414,12 @@ export class InvoicesController {
   @Get() async list(@Req() req: Request, @Query() q: Record<string, string>) { return this.service.list(await actorFromRequest(this.db, req), q); }
   @Post() async create(@Req() req: Request, @Body() body: unknown) {
     const actor = await actorFromRequest(this.db, req);
-    return runIdempotent(this.db, actor.companyId, 'INVOICE_CREATE', req.headers['idempotency-key'], () => this.service.create(body, actor));
+    return runIdempotent(this.db, actor, 'INVOICE_CREATE', req.headers['idempotency-key'], body, claim => this.service.create(body, actor, claim));
   }
   @Get(':id') async get(@Req() req: Request, @Param('id') id: string) { return this.service.get(id, await actorFromRequest(this.db, req)); }
   @Patch(':id/finalize') async finalize(@Req() req: Request, @Param('id') id: string) {
     const actor = await actorFromRequest(this.db, req);
-    return runIdempotent(this.db, actor.companyId, `INVOICE_FINALIZE:${id}`, req.headers['idempotency-key'], () => this.service.finalize(id, actor));
+    return runIdempotent(this.db, actor, `INVOICE_FINALIZE:${id}`, req.headers['idempotency-key'], null, claim => this.service.finalize(id, actor, claim));
   }
   @Patch(':id/cancel') async cancel(@Req() req: Request, @Param('id') id: string, @Body() body: { reason?: string }) { return this.service.cancel(id, body?.reason || '', await actorFromRequest(this.db, req)); }
   @Get(':id/pdf') async pdf(@Req() req: Request, @Param('id') id: string, @Res() res: Response) { return this.service.pdf(id, await actorFromRequest(this.db, req), res); }

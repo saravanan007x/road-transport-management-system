@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Download, FileCheck, Plus, Search, Upload, X } from 'lucide-react';
-import { api } from '../api';
+import { api, apiOnce } from '../api';
 import { ActivityTimeline, fmtDate, Me, Row, StatusBadge } from '../phase2/shared';
 
 export function DeliveryPodPage({ me, branchId, mode }: { me: Me; branchId: string; mode: 'deliveries' | 'pod' }) {
@@ -70,9 +70,8 @@ export function DeliveryPodPage({ me, branchId, mode }: { me: Me; branchId: stri
     e.preventDefault();
     setError('');
     try {
-      const row = await api('/deliveries', {
+      const row = await apiOnce('/deliveries', {
         method: 'POST',
-        headers: { 'Idempotency-Key': `ui-del-${form.tripConsignmentId}-${Date.now()}` },
         body: JSON.stringify({
           tripId: form.tripId,
           tripConsignmentId: form.tripConsignmentId,

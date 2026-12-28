@@ -7,6 +7,7 @@ import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import { randomUUID } from 'crypto';
 import { AppModule } from './module';
+import { assertIsolatedTestDatabase } from './testDatabase';
 
 const testUrl = process.env.TEST_DATABASE_URL || '';
 const suffix = randomUUID().slice(0, 8);
@@ -93,10 +94,7 @@ async function cleanupCompany(companyId: string) {
 
 describe('Phase 4 Finance & Accounting PostgreSQL API integration', () => {
   beforeAll(async () => {
-    const parsed = new URL(testUrl);
-    if (parsed.hostname !== '127.0.0.1' || parsed.port !== '55432' || parsed.pathname !== '/webd3_transport_test' || process.env.DATABASE_URL !== testUrl) {
-      throw new Error('Integration tests require isolated webd3_transport_test on 127.0.0.1:55432');
-    }
+    assertIsolatedTestDatabase(testUrl);
     db = new PrismaClient();
     const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = mod.createNestApplication();

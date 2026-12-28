@@ -4,7 +4,8 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { Db } from './db';
 import { Actor, actorFromRequest, branchWhere, checkUuid, requireBranch, requirePermission } from './security';
-import { nextDocumentNumber, recordActivity, runIdempotent } from './sequences';
+import { nextDocumentNumber, recordActivity } from './sequences';
+import { IdempotentClaim, inTransaction, runIdempotent } from './idempotency';
 import { generateLorryReceiptPdf } from './pdf';
 
 const text = (n = 200) => z.string().trim().min(1).max(n);
@@ -385,7 +386,7 @@ export class ConsignmentsService {
     });
   }
 
-  async issueLorryReceipt(id: string, body: unknown, actor: Actor) {
+  async issueLorryReceipt(id: string, body: unknown, actor: Actor, claim?: IdempotentClaim) {
     requirePermission(actor, 'lorry_receipts.issue');
     const prior = await this.getLorryReceipt(id, actor);
     if (prior.status === 'CANCELLED') throw new BadRequestException('Cancelled LR cannot be issued');
@@ -403,7 +404,7 @@ export class ConsignmentsService {
     const nextVersion = prior.versionNumber + 1;
     const updatedSnap = { ...(prior.documentSnapshot as Record<string, any>), vehicleNumber, driverName, driverPhone };
 
-    return this.db.$transaction(async tx => {
+    return inTransaction(this.db, claim, async tx => {
       const row = await tx.lorryReceipt.update({
         where: { id },
         data: {
@@ -567,7 +568,7 @@ export class LorryReceiptsController {
   @Get(':id') async get(@Req() req: Request, @Param('id') id: string) { return this.service.getLorryReceipt(id, await actorFromRequest(this.db, req)); }
   @Patch(':id/issue') async issue(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) {
     const actor = await actorFromRequest(this.db, req);
-    return runIdempotent(this.db, actor.companyId, `LR_ISSUE:${id}`, req.headers['idempotency-key'], () => this.service.issueLorryReceipt(id, body, actor));
+    return runIdempotent(this.db, actor, `LR_ISSUE:${id}`, req.headers['idempotency-key'], body, claim => this.service.issueLorryReceipt(id, body, actor, claim));
   }
   @Patch(':id/amend') async amend(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) { return this.service.amendLorryReceipt(id, body, await actorFromRequest(this.db, req)); }
   @Patch(':id/cancel') async cancel(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) { return this.service.cancelLorryReceipt(id, body, await actorFromRequest(this.db, req)); }

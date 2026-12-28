@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CheckSquare, Download, FileCheck2, Send, Truck, X } from 'lucide-react';
-import { api } from '../api';
+import { api, apiOnce } from '../api';
 import { ActivityTimeline, fmtDate, Me, Row, StatusBadge } from '../phase2/shared';
 
 export function LoadingDispatchPage({ me, branchId, onNavigate }: { me: Me; branchId: string; onNavigate: (s: string) => void }) {
@@ -107,7 +107,7 @@ export function LoadingDispatchPage({ me, branchId, onNavigate }: { me: Me; bran
     if (!chosen) return;
     setError('');
     try {
-      const res = await api(`/trips/${chosen.id}/issue-lrs`, { method: 'POST', headers: { 'Idempotency-Key': `ui-lr-${chosen.id}-${Date.now()}` } });
+      const res = await apiOnce(`/trips/${chosen.id}/issue-lrs`, { method: 'POST' });
       setNotice(`Issued ${res.issuedCount} final Lorry Receipt(s) with allocated vehicle & driver`);
       openTrip(chosen.id);
     } catch (err) { setError((err as Error).message); }
@@ -128,9 +128,8 @@ export function LoadingDispatchPage({ me, branchId, onNavigate }: { me: Me; bran
     if (!chosen || !confirm(`Release vehicle ${chosen.vehicle?.registrationNumber} and dispatch trip ${chosen.tripNumber}?`)) return;
     setError('');
     try {
-      await api(`/trips/${chosen.id}/dispatch`, {
+      await apiOnce(`/trips/${chosen.id}/dispatch`, {
         method: 'POST',
-        headers: { 'Idempotency-Key': `ui-disp-${chosen.id}-${Date.now()}` },
         body: JSON.stringify({ dispatchOdometer: Number(dispForm.dispatchOdometer), dispatchRemarks: dispForm.dispatchRemarks || null })
       });
       setNotice(`Trip ${chosen.tripNumber} dispatched`);

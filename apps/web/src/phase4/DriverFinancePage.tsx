@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Download, Plus, Wallet, X } from 'lucide-react';
-import { api } from '../api';
+import { api, apiOnce } from '../api';
 import { fmtDate, fmtMoney, Me, Row, StatusBadge } from '../phase2/shared';
 
 export function DriverFinancePage({ me, branchId, mode }: { me: Me; branchId: string; mode: 'advances' | 'settlements' }) {
@@ -92,9 +92,8 @@ export function DriverFinancePage({ me, branchId, mode }: { me: Me; branchId: st
     const amt = Math.abs(out).toFixed(2);
     if (!confirm(`Record ${type.replaceAll('_', ' ')} of INR ${amt} for ${st.settlementNumber}?`)) return;
     try {
-      await api(`/driver-settlements/${st.id}/transactions`, {
+      await apiOnce(`/driver-settlements/${st.id}/transactions`, {
         method: 'POST',
-        headers: { 'Idempotency-Key': `ui-settx-${st.id}-${Date.now()}` },
         body: JSON.stringify({ transactionType: type, amount: amt, paymentMethod: 'CASH', cashBankAccountId: accounts[0]?.id || null })
       });
       setNotice(`Recorded ${type.replaceAll('_', ' ')} of INR ${amt}`);

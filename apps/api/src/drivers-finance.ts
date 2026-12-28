@@ -1,10 +1,11 @@
-import { BadRequestException, Body, Controller, Get, Inject, Injectable, NotFoundException, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, Inject, Injectable, NotFoundException, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { Db } from './db';
 import { Actor, actorFromRequest, branchWhere, checkUuid, requireBranch, requirePermission } from './security';
-import { nextDocumentNumber, recordActivity, runIdempotent } from './sequences';
+import { nextDocumentNumber, recordActivity } from './sequences';
+import { IdempotentClaim, inTransaction, lockRows, moveCash, runIdempotent } from './idempotency';
 import { formatMoney, toMicros } from './pricing';
 import { assertMakerChecker, postJournal, reverseJournal } from './ledger';
 import { generateVoucherPdf } from './pdf';
@@ -107,12 +108,13 @@ export class DriversFinanceService {
   async approveAdvance(id: string, body: { approvedAmount?: string | number; approve?: boolean; reason?: string }, actor: Actor) {
     requirePermission(actor, 'advances.approve');
     checkUuid(id);
-    const adv = await this.db.driverAdvance.findFirst({ where: { id, companyId: actor.companyId } });
-    if (!adv) throw new NotFoundException();
-    requireBranch(actor, adv.branchId);
-    if (adv.status !== 'REQUESTED') throw new BadRequestException(`Cannot approve/reject advance in status ${adv.status}`);
-
     return this.db.$transaction(async tx => {
+      await lockRows(tx, 'DriverAdvance', actor.companyId, [id]);
+      const adv = await tx.driverAdvance.findFirst({ where: { id, companyId: actor.companyId } });
+      if (!adv) throw new NotFoundException();
+      requireBranch(actor, adv.branchId);
+      if (adv.status !== 'REQUESTED') throw new BadRequestException(`Cannot approve/reject advance in status ${adv.status}`);
+
       await assertMakerChecker(tx, actor.companyId, actor, adv.createdById);
       if (body.approve === false) {
         if (!body.reason?.trim()) throw new BadRequestException('Rejection reason is required');
@@ -130,31 +132,29 @@ export class DriversFinanceService {
     });
   }
 
-  async disburseAdvance(id: string, body: unknown, actor: Actor) {
+  async disburseAdvance(id: string, body: unknown, actor: Actor, claim?: IdempotentClaim) {
     requirePermission(actor, 'advances.disburse');
     checkUuid(id);
     const d = parse(disburseSchema, body || {});
-    const adv = await this.db.driverAdvance.findFirst({ where: { id, companyId: actor.companyId } });
-    if (!adv) throw new NotFoundException();
-    requireBranch(actor, adv.branchId);
-    if (adv.status !== 'APPROVED') throw new BadRequestException(`Advance must be APPROVED before disbursement (current: ${adv.status})`);
+    return inTransaction(this.db, claim, async tx => {
+      await lockRows(tx, 'DriverAdvance', actor.companyId, [id]);
+      const adv = await tx.driverAdvance.findFirst({ where: { id, companyId: actor.companyId } });
+      if (!adv) throw new NotFoundException();
+      requireBranch(actor, adv.branchId);
+      if (adv.status !== 'APPROVED') throw new BadRequestException(`Advance must be APPROVED before disbursement (current: ${adv.status})`);
 
-    const amountM = toMicros(d.disbursedAmount ?? adv.approvedAmount?.toString() ?? adv.requestedAmount.toString());
-    if (adv.approvedAmount && amountM > toMicros(adv.approvedAmount.toString())) {
-      throw new BadRequestException('Disbursed amount cannot exceed approved advance amount');
-    }
-    const accountId = d.cashBankAccountId || adv.cashBankAccountId;
+      const amountM = toMicros(d.disbursedAmount ?? adv.approvedAmount?.toString() ?? adv.requestedAmount.toString());
+      if (adv.approvedAmount && amountM > toMicros(adv.approvedAmount.toString())) {
+        throw new BadRequestException('Disbursed amount cannot exceed approved advance amount');
+      }
+      const accountId = d.cashBankAccountId || adv.cashBankAccountId;
 
-    return this.db.$transaction(async tx => {
       let creditCode = (d.paymentMethod || adv.paymentMethod) === 'CASH' ? '1100' : '1110';
       if (accountId) {
         const acc = await tx.cashBankAccount.findFirst({ where: { id: accountId, companyId: actor.companyId, active: true } });
         if (!acc) throw new BadRequestException('Invalid cash/bank account');
         creditCode = acc.ledgerAccountCode;
-        await tx.cashBankAccount.update({
-          where: { id: acc.id },
-          data: { currentBalance: formatMoney(toMicros(acc.currentBalance.toString()) - amountM) }
-        });
+        await moveCash(tx, actor.companyId, acc.id, -amountM);
       }
 
       const payDate = d.paymentDate ? new Date(d.paymentDate) : new Date();
@@ -193,22 +193,15 @@ export class DriversFinanceService {
     requirePermission(actor, 'advances.approve');
     if (!reason?.trim()) throw new BadRequestException('Reversal reason is required');
     checkUuid(id);
-    const adv = await this.db.driverAdvance.findFirst({ where: { id, companyId: actor.companyId } });
-    if (!adv) throw new NotFoundException();
-    requireBranch(actor, adv.branchId);
-    if (adv.status !== 'DISBURSED') throw new BadRequestException('Only DISBURSED advances can be reversed');
-
     return this.db.$transaction(async tx => {
+      await lockRows(tx, 'DriverAdvance', actor.companyId, [id]);
+      const adv = await tx.driverAdvance.findFirst({ where: { id, companyId: actor.companyId } });
+      if (!adv) throw new NotFoundException();
+      requireBranch(actor, adv.branchId);
+      if (adv.status !== 'DISBURSED') throw new BadRequestException('Only DISBURSED advances can be reversed');
+
+      if (adv.cashBankAccountId) await moveCash(tx, actor.companyId, adv.cashBankAccountId, toMicros(adv.disbursedAmount.toString()));
       await reverseJournal(tx, actor, 'DRIVER_ADVANCE', id, 'DISBURSE', 'REVERSE', reason.trim());
-      if (adv.cashBankAccountId) {
-        const acc = await tx.cashBankAccount.findUnique({ where: { id: adv.cashBankAccountId } });
-        if (acc) {
-          await tx.cashBankAccount.update({
-            where: { id: acc.id },
-            data: { currentBalance: formatMoney(toMicros(acc.currentBalance.toString()) + toMicros(adv.disbursedAmount.toString())) }
-          });
-        }
-      }
       const updated = await tx.driverAdvance.update({ where: { id }, data: { status: 'REVERSED', reversalReason: reason.trim() } });
       await recordActivity(tx, actor, 'DRIVER_ADVANCE', id, 'REVERSE', { fromStatus: 'DISBURSED', toStatus: 'REVERSED', note: reason.trim() });
       return updated;
@@ -276,18 +269,22 @@ export class DriversFinanceService {
     const driverId = body.driverId || trip.driverId;
     if (!driverId) throw new BadRequestException('Driver is required');
 
-    // Reconcile genuinely disbursed advances vs approved driver-paid Module 18 expenses (zero double-counting!)
-    const [advances, expenses] = await Promise.all([
-      this.db.driverAdvance.findMany({ where: { companyId: actor.companyId, tripId: trip.id, driverId, status: 'DISBURSED' } }),
-      this.db.tripExpense.findMany({ where: { companyId: actor.companyId, tripId: trip.id, driverId, paidBy: 'DRIVER', isEstimate: false, status: 'APPROVED' } })
-    ]);
-
-    const totalAdvM = advances.reduce((s, a) => s + toMicros(a.disbursedAmount.toString()), 0n);
-    const totalExpM = expenses.reduce((s, e) => s + toMicros(e.totalAmount.toString()), 0n);
-    // netBalance > 0 => driver owes unspent cash back; netBalance < 0 => company owes reimbursement to driver
-    const netM = totalAdvM - totalExpM;
-
     return this.db.$transaction(async tx => {
+      await lockRows(tx, 'Trip', actor.companyId, [trip.id]);
+      // Reconcile genuinely disbursed advances vs approved driver-paid Module 18 expenses (zero double-counting!)
+      const advances = await tx.driverAdvance.findMany({ where: { companyId: actor.companyId, tripId: trip.id, driverId, status: 'DISBURSED' } });
+      const expenses = await tx.tripExpense.findMany({ where: { companyId: actor.companyId, tripId: trip.id, driverId, paidBy: 'DRIVER', isEstimate: false, status: 'APPROVED' } });
+      const previous = await tx.driverSettlement.findMany({ where: { companyId: actor.companyId, tripId: trip.id, driverId, status: { not: 'CANCELLED' } } });
+      const open = previous.find(p => p.status !== 'SETTLED');
+      if (open) throw new ConflictException(`Settlement ${open.settlementNumber} is still open for this trip and driver`);
+
+      // Amounts covered by an earlier completed settlement must not be recovered or reimbursed again
+      const totalAdvM = advances.reduce((s, a) => s + toMicros(a.disbursedAmount.toString()), 0n) - previous.reduce((s, p) => s + toMicros(p.totalAdvancesDisbursed.toString()), 0n);
+      const totalExpM = expenses.reduce((s, e) => s + toMicros(e.totalAmount.toString()), 0n) - previous.reduce((s, p) => s + toMicros(p.totalApprovedExpenses.toString()), 0n);
+      if (previous.length && totalAdvM === 0n && totalExpM === 0n) throw new ConflictException('All advances and expenses for this trip and driver are already settled');
+      // netBalance > 0 => driver owes unspent cash back; netBalance < 0 => company owes reimbursement to driver
+      const netM = totalAdvM - totalExpM;
+
       const seq = await nextDocumentNumber(tx, actor.companyId, 'SETTLEMENT', { branchId: trip.branchId, branchCode: trip.branch.code });
       const row = await tx.driverSettlement.create({
         data: {
@@ -314,12 +311,13 @@ export class DriversFinanceService {
   async approveSettlement(id: string, actor: Actor) {
     requirePermission(actor, 'settlements.approve');
     checkUuid(id);
-    const st = await this.db.driverSettlement.findFirst({ where: { id, companyId: actor.companyId } });
-    if (!st) throw new NotFoundException();
-    requireBranch(actor, st.branchId);
-    if (st.status !== 'DRAFT' && st.status !== 'DISPUTED') throw new BadRequestException(`Cannot approve settlement in status ${st.status}`);
-
     return this.db.$transaction(async tx => {
+      await lockRows(tx, 'DriverSettlement', actor.companyId, [id]);
+      const st = await tx.driverSettlement.findFirst({ where: { id, companyId: actor.companyId } });
+      if (!st) throw new NotFoundException();
+      requireBranch(actor, st.branchId);
+      if (st.status !== 'DRAFT' && st.status !== 'DISPUTED') throw new BadRequestException(`Cannot approve settlement in status ${st.status}`);
+
       await assertMakerChecker(tx, actor.companyId, actor, st.createdById);
       const outM = toMicros(st.outstandingBalance.toString());
       const nextStatus = outM === 0n ? 'SETTLED' : 'APPROVED';
@@ -332,35 +330,33 @@ export class DriversFinanceService {
     });
   }
 
-  async recordSettlementTransaction(id: string, body: unknown, actor: Actor) {
+  async recordSettlementTransaction(id: string, body: unknown, actor: Actor, claim?: IdempotentClaim) {
     requirePermission(actor, 'settlements.write');
     checkUuid(id);
     const d = parse(settlementTxSchema, body);
-    const st = await this.db.driverSettlement.findFirst({ where: { id, companyId: actor.companyId } });
-    if (!st) throw new NotFoundException();
-    requireBranch(actor, st.branchId);
-    if (!['APPROVED', 'PARTIALLY_SETTLED'].includes(st.status)) {
-      throw new BadRequestException(`Settlement must be APPROVED before recording cash returns or reimbursements (current: ${st.status})`);
-    }
+    return inTransaction(this.db, claim, async tx => {
+      await lockRows(tx, 'DriverSettlement', actor.companyId, [id]);
+      const st = await tx.driverSettlement.findFirst({ where: { id, companyId: actor.companyId } });
+      if (!st) throw new NotFoundException();
+      requireBranch(actor, st.branchId);
+      if (!['APPROVED', 'PARTIALLY_SETTLED'].includes(st.status)) {
+        throw new BadRequestException(`Settlement must be APPROVED before recording cash returns or reimbursements (current: ${st.status})`);
+      }
 
-    const amtM = toMicros(d.amount);
-    const outM = toMicros(st.outstandingBalance.toString());
-    const absOut = outM < 0n ? -outM : outM;
-    if (amtM > absOut) throw new BadRequestException(`Transaction amount (${formatMoney(amtM)}) exceeds outstanding balance (${formatMoney(absOut)})`);
-    if (d.transactionType === 'CASH_RETURNED' && outM <= 0n) throw new BadRequestException('No recoverable advance balance to return');
-    if (d.transactionType === 'REIMBURSEMENT_PAID' && outM >= 0n) throw new BadRequestException('No reimbursement payable to driver');
+      const amtM = toMicros(d.amount);
+      const outM = toMicros(st.outstandingBalance.toString());
+      const absOut = outM < 0n ? -outM : outM;
+      if (amtM > absOut) throw new BadRequestException(`Transaction amount (${formatMoney(amtM)}) exceeds outstanding balance (${formatMoney(absOut)})`);
+      if (d.transactionType === 'CASH_RETURNED' && outM <= 0n) throw new BadRequestException('No recoverable advance balance to return');
+      if (d.transactionType === 'REIMBURSEMENT_PAID' && outM >= 0n) throw new BadRequestException('No reimbursement payable to driver');
 
-    return this.db.$transaction(async tx => {
       let cashCode = d.paymentMethod === 'CASH' ? '1100' : '1110';
       if (d.cashBankAccountId) {
         const acc = await tx.cashBankAccount.findFirst({ where: { id: d.cashBankAccountId, companyId: actor.companyId, active: true } });
         if (!acc) throw new BadRequestException('Invalid cash/bank account');
         cashCode = acc.ledgerAccountCode;
         const delta = d.transactionType === 'CASH_RETURNED' ? amtM : -amtM;
-        await tx.cashBankAccount.update({
-          where: { id: acc.id },
-          data: { currentBalance: formatMoney(toMicros(acc.currentBalance.toString()) + delta) }
-        });
+        await moveCash(tx, actor.companyId, acc.id, delta);
       }
 
       const txDate = d.transactionDate ? new Date(d.transactionDate) : new Date();
@@ -457,7 +453,7 @@ export class DriverAdvancesController {
   @Patch(':id/approve') async approve(@Req() req: Request, @Param('id') id: string, @Body() body: any) { return this.service.approveAdvance(id, body || {}, await actorFromRequest(this.db, req)); }
   @Post(':id/disburse') async disburse(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) {
     const actor = await actorFromRequest(this.db, req);
-    return runIdempotent(this.db, actor.companyId, `ADVANCE_DISBURSE:${id}`, req.headers['idempotency-key'], () => this.service.disburseAdvance(id, body, actor));
+    return runIdempotent(this.db, actor, `ADVANCE_DISBURSE:${id}`, req.headers['idempotency-key'], body, claim => this.service.disburseAdvance(id, body, actor, claim));
   }
   @Post(':id/reverse') async reverse(@Req() req: Request, @Param('id') id: string, @Body() body: { reason?: string }) { return this.service.reverseAdvance(id, body?.reason || '', await actorFromRequest(this.db, req)); }
   @Get(':id/pdf') async pdf(@Req() req: Request, @Param('id') id: string, @Res() res: Response) { return this.service.advancePdf(id, await actorFromRequest(this.db, req), res); }
@@ -471,7 +467,7 @@ export class DriverSettlementsController {
   @Patch(':id/approve') async approve(@Req() req: Request, @Param('id') id: string) { return this.service.approveSettlement(id, await actorFromRequest(this.db, req)); }
   @Post(':id/transactions') async tx(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) {
     const actor = await actorFromRequest(this.db, req);
-    return runIdempotent(this.db, actor.companyId, `SETTLEMENT_TX:${id}`, req.headers['idempotency-key'], () => this.service.recordSettlementTransaction(id, body, actor));
+    return runIdempotent(this.db, actor, `SETTLEMENT_TX:${id}`, req.headers['idempotency-key'], body, claim => this.service.recordSettlementTransaction(id, body, actor, claim));
   }
   @Get(':id/pdf') async pdf(@Req() req: Request, @Param('id') id: string, @Res() res: Response) { return this.service.settlementPdf(id, await actorFromRequest(this.db, req), res); }
 }

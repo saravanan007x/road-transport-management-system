@@ -4,7 +4,8 @@ import { Request } from 'express';
 import { z } from 'zod';
 import { Db } from './db';
 import { Actor, actorFromRequest, branchWhere, checkUuid, requireBranch, requirePermission } from './security';
-import { nextDocumentNumber, recordActivity, runIdempotent } from './sequences';
+import { nextDocumentNumber, recordActivity } from './sequences';
+import { IdempotentClaim, inTransaction, lockRows, lockValue, moveCash, runIdempotent } from './idempotency';
 import { formatMoney, mulMicros, toMicros } from './pricing';
 import { assertMakerChecker, postJournal, reverseJournal } from './ledger';
 
@@ -144,7 +145,7 @@ export class ExpensesService {
     return { ...row, activities };
   }
 
-  async create(body: unknown, actor: Actor) {
+  async create(body: unknown, actor: Actor, claim?: IdempotentClaim) {
     requirePermission(actor, 'expenses.write');
     const d = parse(createExpenseSchema, body);
     const trip = await this.db.trip.findFirst({ where: { id: d.tripId, companyId: actor.companyId }, include: { branch: true } });
@@ -168,19 +169,20 @@ export class ExpensesService {
     if (totalM <= 0n) throw new BadRequestException('Expense total must be greater than zero');
     if (taxM > totalM) throw new BadRequestException('Tax amount cannot exceed total amount');
 
-    if (d.receiptRef?.trim()) {
-      const dup = await this.db.tripExpense.findFirst({
-        where: { companyId: actor.companyId, tripId: trip.id, receiptRef: d.receiptRef.trim(), status: { notIn: ['REJECTED', 'REVERSED'] } }
-      });
-      if (dup) throw new ConflictException(`Duplicate receipt reference "${d.receiptRef}" already recorded on expense ${dup.expenseNumber}`);
-    }
-
     if (['COMPANY_CASH', 'COMPANY_BANK', 'FUEL_CARD'].includes(d.paidBy) && d.cashBankAccountId) {
       const acc = await this.db.cashBankAccount.findFirst({ where: { id: d.cashBankAccountId, companyId: actor.companyId, active: true } });
       if (!acc) throw new BadRequestException('Invalid cash/bank/fuel-card account');
     }
 
-    return this.db.$transaction(async tx => {
+    return inTransaction(this.db, claim, async tx => {
+      if (d.receiptRef?.trim()) {
+        await lockValue(tx, `expense-receipt:${actor.companyId}:${d.receiptRef.trim()}`);
+        const dup = await tx.tripExpense.findFirst({
+          where: { companyId: actor.companyId, tripId: trip.id, receiptRef: d.receiptRef.trim(), status: { notIn: ['REJECTED', 'REVERSED'] } }
+        });
+        if (dup) throw new ConflictException(`Duplicate receipt reference "${d.receiptRef}" already recorded on expense ${dup.expenseNumber}`);
+      }
+
       const expenseDate = d.expenseDate ? new Date(d.expenseDate) : new Date();
       const seq = await nextDocumentNumber(tx, actor.companyId, 'EXPENSE', { branchId: trip.branchId, branchCode: trip.branch.code, date: expenseDate });
       const row = await tx.tripExpense.create({
@@ -219,14 +221,16 @@ export class ExpensesService {
     });
   }
 
-  async approve(id: string, actor: Actor) {
+  async approve(id: string, actor: Actor, claim?: IdempotentClaim) {
     requirePermission(actor, 'expenses.approve');
-    const exp = await this.get(id, actor);
-    if (exp.isEstimate) throw new BadRequestException('Estimated expenses are for comparison only and are not posted as actual approved expenses');
-    if (exp.status === 'APPROVED') return exp;
-    if (!['DRAFT', 'PENDING_APPROVAL'].includes(exp.status)) throw new BadRequestException(`Cannot approve expense in status ${exp.status}`);
+    await this.get(id, actor);
+    return inTransaction(this.db, claim, async tx => {
+      await lockRows(tx, 'TripExpense', actor.companyId, [id]);
+      const exp = await tx.tripExpense.findUniqueOrThrow({ where: { id } });
+      if (exp.isEstimate) throw new BadRequestException('Estimated expenses are for comparison only and are not posted as actual approved expenses');
+      if (exp.status === 'APPROVED') return exp;
+      if (!['DRAFT', 'PENDING_APPROVAL'].includes(exp.status)) throw new BadRequestException(`Cannot approve expense in status ${exp.status}`);
 
-    return this.db.$transaction(async tx => {
       await assertMakerChecker(tx, actor.companyId, actor, exp.createdById);
       const totalM = toMicros(exp.totalAmount.toString());
       const taxM = toMicros(exp.taxAmount.toString());
@@ -246,10 +250,7 @@ export class ExpensesService {
       } else if (exp.cashBankAccountId) {
         const acc = await tx.cashBankAccount.findUnique({ where: { id: exp.cashBankAccountId } });
         creditCode = acc?.ledgerAccountCode || (exp.paidBy === 'COMPANY_CASH' ? '1100' : '1110');
-        await tx.cashBankAccount.update({
-          where: { id: exp.cashBankAccountId },
-          data: { currentBalance: formatMoney(toMicros(acc!.currentBalance.toString()) - totalM) }
-        });
+        await moveCash(tx, actor.companyId, exp.cashBankAccountId, -totalM);
       } else {
         creditCode = exp.paidBy === 'COMPANY_CASH' ? '1100' : '1110';
       }
@@ -281,9 +282,12 @@ export class ExpensesService {
   async reject(id: string, reason: string, actor: Actor) {
     requirePermission(actor, 'expenses.approve');
     if (!reason?.trim()) throw new BadRequestException('Rejection reason is required');
-    const exp = await this.get(id, actor);
-    if (!['DRAFT', 'PENDING_APPROVAL'].includes(exp.status)) throw new BadRequestException(`Cannot reject expense in status ${exp.status}`);
+    await this.get(id, actor);
     return this.db.$transaction(async tx => {
+      await lockRows(tx, 'TripExpense', actor.companyId, [id]);
+      const exp = await tx.tripExpense.findUniqueOrThrow({ where: { id } });
+      if (!['DRAFT', 'PENDING_APPROVAL'].includes(exp.status)) throw new BadRequestException(`Cannot reject expense in status ${exp.status}`);
+
       const updated = await tx.tripExpense.update({ where: { id }, data: { status: 'REJECTED', rejectionReason: reason.trim() } });
       await recordActivity(tx, actor, 'EXPENSE', id, 'REJECT', { fromStatus: exp.status, toStatus: 'REJECTED', note: reason.trim() });
       return updated;
@@ -293,20 +297,16 @@ export class ExpensesService {
   async reverse(id: string, reason: string, actor: Actor) {
     requirePermission(actor, 'expenses.reverse');
     if (!reason?.trim()) throw new BadRequestException('Reversal reason is required');
-    const exp = await this.get(id, actor);
-    if (exp.status !== 'APPROVED') throw new BadRequestException('Only APPROVED expenses can be reversed');
-
+    await this.get(id, actor);
     return this.db.$transaction(async tx => {
-      await reverseJournal(tx, actor, 'TRIP_EXPENSE', id, 'APPROVE', 'REVERSE', reason.trim());
+      await lockRows(tx, 'TripExpense', actor.companyId, [id]);
+      const exp = await tx.tripExpense.findUniqueOrThrow({ where: { id } });
+      if (exp.status !== 'APPROVED') throw new BadRequestException('Only APPROVED expenses can be reversed');
+
       if (exp.cashBankAccountId && ['COMPANY_CASH', 'COMPANY_BANK', 'FUEL_CARD'].includes(exp.paidBy)) {
-        const acc = await tx.cashBankAccount.findUnique({ where: { id: exp.cashBankAccountId } });
-        if (acc) {
-          await tx.cashBankAccount.update({
-            where: { id: acc.id },
-            data: { currentBalance: formatMoney(toMicros(acc.currentBalance.toString()) + toMicros(exp.totalAmount.toString())) }
-          });
-        }
+        await moveCash(tx, actor.companyId, exp.cashBankAccountId, toMicros(exp.totalAmount.toString()));
       }
+      await reverseJournal(tx, actor, 'TRIP_EXPENSE', id, 'APPROVE', 'REVERSE', reason.trim());
       const updated = await tx.tripExpense.update({ where: { id }, data: { status: 'REVERSED', reversalReason: reason.trim() } });
       await recordActivity(tx, actor, 'EXPENSE', id, 'REVERSE', { fromStatus: 'APPROVED', toStatus: 'REVERSED', note: reason.trim() });
       return updated;
@@ -372,12 +372,12 @@ export class ExpensesController {
   @Get('trip-summary/:tripId') async tripSummary(@Req() req: Request, @Param('tripId') tripId: string) { return this.service.tripComparison(tripId, await actorFromRequest(this.db, req)); }
   @Post() async create(@Req() req: Request, @Body() body: unknown) {
     const actor = await actorFromRequest(this.db, req);
-    return runIdempotent(this.db, actor.companyId, 'EXPENSE_CREATE', req.headers['idempotency-key'], () => this.service.create(body, actor));
+    return runIdempotent(this.db, actor, 'EXPENSE_CREATE', req.headers['idempotency-key'], body, claim => this.service.create(body, actor, claim));
   }
   @Get(':id') async get(@Req() req: Request, @Param('id') id: string) { return this.service.get(id, await actorFromRequest(this.db, req)); }
   @Patch(':id/approve') async approve(@Req() req: Request, @Param('id') id: string) {
     const actor = await actorFromRequest(this.db, req);
-    return runIdempotent(this.db, actor.companyId, `EXPENSE_APPROVE:${id}`, req.headers['idempotency-key'], () => this.service.approve(id, actor));
+    return runIdempotent(this.db, actor, `EXPENSE_APPROVE:${id}`, req.headers['idempotency-key'], null, claim => this.service.approve(id, actor, claim));
   }
   @Patch(':id/reject') async reject(@Req() req: Request, @Param('id') id: string, @Body() body: { reason?: string }) { return this.service.reject(id, body?.reason || '', await actorFromRequest(this.db, req)); }
   @Post(':id/reverse') async reverse(@Req() req: Request, @Param('id') id: string, @Body() body: { reason?: string }) { return this.service.reverse(id, body?.reason || '', await actorFromRequest(this.db, req)); }

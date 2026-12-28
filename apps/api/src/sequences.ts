@@ -1,5 +1,4 @@
 import { Prisma } from '@prisma/client';
-import { Db } from './db';
 import { Actor } from './security';
 
 export type DocType =
@@ -155,40 +154,4 @@ export async function recordActivity(
       detail: { fromStatus: extra.fromStatus || null, toStatus: extra.toStatus || null, note: extra.note || null, ...(extra.metadata || {}) } as Prisma.InputJsonValue
     }
   });
-}
-
-export async function runIdempotent<T>(
-  db: Db,
-  companyId: string,
-  operation: string,
-  rawKey: string | string[] | undefined,
-  fn: () => Promise<T>
-): Promise<T> {
-  const key = typeof rawKey === 'string' ? rawKey.trim().slice(0, 128) : '';
-  if (!key) return fn();
-  const existing = await db.idempotencyKey.findUnique({
-    where: { companyId_operation_key: { companyId, operation, key } }
-  });
-  if (existing) return existing.responseBody as unknown as T;
-  const result = await fn();
-  try {
-    await db.idempotencyKey.create({
-      data: {
-        companyId,
-        operation,
-        key,
-        responseStatus: 200,
-        responseBody: JSON.parse(JSON.stringify(result)) as Prisma.InputJsonValue
-      }
-    });
-  } catch (e) {
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-      const winner = await db.idempotencyKey.findUnique({
-        where: { companyId_operation_key: { companyId, operation, key } }
-      });
-      if (winner) return winner.responseBody as unknown as T;
-    }
-    throw e;
-  }
-  return result;
 }

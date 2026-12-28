@@ -12,6 +12,7 @@ import { Actor, actorFromRequest, checkUuid, hashToken, newToken, requireBranch,
 import { buildCsv, parseCsv } from './spreadsheet';
 import { assertMakerChecker, postJournal } from './ledger';
 import { formatMoney, toMicros } from './pricing';
+import { lockRows } from './idempotency';
 
 export const INTEGRATION_CATEGORIES = [
   'GPS', 'MAPPING', 'EMAIL', 'SMS', 'WHATSAPP', 'ACCOUNTING',
@@ -287,13 +288,6 @@ export class IntegrationsService {
 
     const d = parse(webhookPayloadSchema, body);
     // Enforce duplicate / replay protection via unique (companyId, provider, externalEventId)
-    const dup = await this.db.integrationEventLog.findUnique({
-      where: { companyId_provider_externalEventId: { companyId: cfg.companyId, provider, externalEventId: d.externalEventId } }
-    });
-    if (dup) {
-      throw new ConflictException(`Replay detected: externalEventId "${d.externalEventId}" already processed`);
-    }
-
     const log = await this.db.integrationEventLog.create({
       data: {
         companyId: cfg.companyId,
@@ -307,6 +301,11 @@ export class IntegrationsService {
         httpStatus: 200,
         payloadSummary: redactSensitive(d.payload) as Prisma.InputJsonValue
       }
+    }).catch(e => {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        throw new ConflictException(`Replay detected: externalEventId "${d.externalEventId}" already processed`);
+      }
+      throw e;
     });
     await this.db.integrationConfig.update({ where: { id: cfg.id }, data: { lastSyncAt: new Date(), healthStatus: 'HEALTHY' } });
     return { accepted: true, logId: log.id, externalEventId: d.externalEventId };
@@ -464,15 +463,16 @@ export class IntegrationsService {
   async applyImport(id: string, actor: Actor) {
     requirePermission(actor, 'imports.write');
     checkUuid(id);
-    const job = await this.db.importJob.findFirst({ where: { id, companyId: actor.companyId } });
-    if (!job) throw new NotFoundException();
-    if (job.status === 'APPLIED') throw new ConflictException('Import job has already been applied');
-    if (job.requiresApproval && job.status !== 'APPROVED') throw new BadRequestException('This import requires controlled approval before applying');
-
-    const rows = (job.previewData as Array<{ status: string; data: Record<string, string> }>).filter(r => r.status === 'VALID');
-    if (rows.length === 0) throw new BadRequestException('No valid rows to apply');
-
     return this.db.$transaction(async tx => {
+      await lockRows(tx, 'ImportJob', actor.companyId, [id]);
+      const job = await tx.importJob.findFirst({ where: { id, companyId: actor.companyId } });
+      if (!job) throw new NotFoundException();
+      if (job.status === 'APPLIED') throw new ConflictException('Import job has already been applied');
+      if (job.requiresApproval && job.status !== 'APPROVED') throw new BadRequestException('This import requires controlled approval before applying');
+
+      const rows = (job.previewData as Array<{ status: string; data: Record<string, string> }>).filter(r => r.status === 'VALID');
+      if (rows.length === 0) throw new BadRequestException('No valid rows to apply');
+
       let applied = 0;
       if (job.entityType === 'CUSTOMERS') {
         requirePermission(actor, 'customers.write');

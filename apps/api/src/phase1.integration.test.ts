@@ -7,6 +7,7 @@ import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import { randomUUID } from 'crypto';
 import { AppModule } from './module';
+import { assertIsolatedTestDatabase } from './testDatabase';
 
 const testUrl=process.env.TEST_DATABASE_URL || '';
 const suffix=randomUUID().slice(0,8);
@@ -21,8 +22,7 @@ async function cleanupCompany(companyId:string){if(!companyId)return;const custo
 
 describe('Phase 1 real PostgreSQL API integration',()=>{
   beforeAll(async()=>{
-    const parsed=new URL(testUrl);
-    if(parsed.hostname!=='127.0.0.1'||parsed.port!=='55432'||parsed.pathname!=='/webd3_transport_test'||process.env.DATABASE_URL!==testUrl)throw new Error('Integration tests require the isolated webd3_transport_test database on 127.0.0.1:55432');
+    assertIsolatedTestDatabase(testUrl);
     db=new PrismaClient();
     const module=await Test.createTestingModule({imports:[AppModule]}).compile();
     app=module.createNestApplication();app.use(cookieParser());app.useGlobalPipes(new ValidationPipe({whitelist:true,forbidNonWhitelisted:true,transform:true}));await app.init();

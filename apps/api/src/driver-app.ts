@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { Db } from './db';
 import { Actor, actorFromRequest, branchWhere, checkUuid, defaults, extractSessionToken, hashToken, newToken, requireBranch, requirePermission } from './security';
 import { financialYearLabel, nextDocumentNumber, recordActivity } from './sequences';
+import { IdempotentClaim, inTransaction, lockValue, runIdempotent } from './idempotency';
 import { formatMoney, mulMicros, toMicros } from './pricing';
 import { reconcileDeliveryQuantities } from './deliveries';
 import { getStorageProvider, sanitizeFilename, scanUploadedBuffer, sha256Hex, validateDocumentFile } from './storage';
@@ -211,6 +212,12 @@ const driverIncidentSchema = z.object({
 const incidentFollowUpSchema = z.object({
   note: text(1000)
 });
+
+function isTransientDatabaseError(err: unknown): boolean {
+  return err instanceof Prisma.PrismaClientInitializationError
+    || err instanceof Prisma.PrismaClientUnknownRequestError
+    || (err instanceof Prisma.PrismaClientKnownRequestError && (err.code.startsWith('P1') || ['P2024', 'P2028', 'P2034'].includes(err.code)));
+}
 
 const syncBatchSchema = z.object({
   operations: z.array(z.object({
@@ -1053,23 +1060,17 @@ export class DriverAppService {
   }
 
   private async submitDeliveryInternal(actor: Actor & { driverId: string }, tripId: string, body: unknown) {
-    const trip = await this.requireAssignedTrip(actor, tripId);
     const d = parse(driverDeliverySchema, body);
+    return runIdempotent(this.db, actor, `DRIVER_DELIVERY:${actor.driverId}`, d.clientOperationId, { tripId, ...d }, claim => this.createDriverDelivery(actor, tripId, d, claim));
+  }
+
+  private async createDriverDelivery(actor: Actor & { driverId: string }, tripId: string, d: z.infer<typeof driverDeliverySchema>, claim?: IdempotentClaim) {
+    const trip = await this.requireAssignedTrip(actor, tripId);
     if (!['DISPATCHED', 'IN_TRANSIT', 'AT_STOP', 'OUT_FOR_DELIVERY'].includes(trip.status)) {
       throw new BadRequestException(`Cannot submit delivery while trip is ${trip.status}`);
     }
 
-    if (d.clientOperationId) {
-      const receipt = await this.db.mobileSyncReceipt.findUnique({
-        where: { companyId_driverId_clientOperationId: { companyId: actor.companyId, driverId: actor.driverId, clientOperationId: d.clientOperationId } }
-      });
-      if (receipt?.entityId) {
-        const existingDel = await this.db.deliveryRecord.findUnique({ where: { id: receipt.entityId } });
-        if (existingDel) return existingDel;
-      }
-    }
-
-    const row = await this.db.$transaction(async tx => {
+    const row = await inTransaction(this.db, claim, async tx => {
       await tx.$queryRaw`SELECT id FROM "TripConsignment" WHERE id = ${d.tripConsignmentId} AND "tripId" = ${trip.id} FOR UPDATE`;
       const leg = await tx.tripConsignment.findFirst({ where: { id: d.tripConsignmentId, tripId: trip.id }, include: { consignment: true, deliveries: { orderBy: { attemptNumber: 'asc' } } } });
       if (!leg) throw new BadRequestException('Invalid consignment leg for this trip');
@@ -1317,24 +1318,11 @@ export class DriverAppService {
 
   private async submitExpenseInternal(actor: Actor & { driverId: string }, body: unknown) {
     const d = parse(driverExpenseSchema, body);
+    return runIdempotent(this.db, actor, `DRIVER_EXPENSE:${actor.driverId}`, d.clientOperationId, { ...d }, claim => this.createDriverExpense(actor, d, claim));
+  }
+
+  private async createDriverExpense(actor: Actor & { driverId: string }, d: z.infer<typeof driverExpenseSchema>, claim?: IdempotentClaim) {
     const trip = await this.requireAssignedTrip(actor, d.tripId);
-
-    if (d.clientOperationId) {
-      const receipt = await this.db.mobileSyncReceipt.findUnique({
-        where: { companyId_driverId_clientOperationId: { companyId: actor.companyId, driverId: actor.driverId, clientOperationId: d.clientOperationId } }
-      });
-      if (receipt?.entityId) {
-        const existingExp = await this.db.tripExpense.findUnique({ where: { id: receipt.entityId } });
-        if (existingExp) return existingExp;
-      }
-    }
-
-    if (d.receiptRef) {
-      const dup = await this.db.tripExpense.findFirst({
-        where: { companyId: actor.companyId, receiptRef: d.receiptRef, status: { notIn: ['REJECTED', 'REVERSED'] } }
-      });
-      if (dup) throw new ConflictException(`Receipt reference ${d.receiptRef} has already been submitted`);
-    }
 
     const qtyM = d.quantity != null ? toMicros(d.quantity) : null;
     const unitM = d.unitPrice != null ? toMicros(d.unitPrice) : null;
@@ -1347,7 +1335,15 @@ export class DriverAppService {
     const isFuel = DRIVER_EXPENSE_FUEL_CATS.has(d.category);
     const status = d.isDraft ? 'DRAFT' : 'SUBMITTED';
 
-    const row = await this.db.$transaction(async tx => {
+    const row = await inTransaction(this.db, claim, async tx => {
+      if (d.receiptRef) {
+        await lockValue(tx, `expense-receipt:${actor.companyId}:${d.receiptRef}`);
+        const dup = await tx.tripExpense.findFirst({
+          where: { companyId: actor.companyId, receiptRef: d.receiptRef, status: { notIn: ['REJECTED', 'REVERSED'] } }
+        });
+        if (dup) throw new ConflictException(`Receipt reference ${d.receiptRef} has already been submitted`);
+      }
+
       const seq = await nextDocumentNumber(tx, actor.companyId, 'EXPENSE', { branchId: trip.branchId, branchCode: trip.branch.code });
       const created = await tx.tripExpense.create({
         data: {
@@ -1457,21 +1453,15 @@ export class DriverAppService {
 
   private async requestAdvanceInternal(actor: Actor & { driverId: string }, body: unknown) {
     const d = parse(advanceRequestSchema, body);
+    return runIdempotent(this.db, actor, `DRIVER_ADVANCE:${actor.driverId}`, d.clientOperationId, { ...d }, claim => this.createDriverAdvance(actor, d, claim));
+  }
+
+  private async createDriverAdvance(actor: Actor & { driverId: string }, d: z.infer<typeof advanceRequestSchema>, claim?: IdempotentClaim) {
     const trip = await this.requireAssignedTrip(actor, d.tripId);
     const amtM = toMicros(d.requestedAmount);
     if (amtM <= 0n) throw new BadRequestException('Requested advance amount must be greater than zero');
 
-    if (d.clientOperationId) {
-      const receipt = await this.db.mobileSyncReceipt.findUnique({
-        where: { companyId_driverId_clientOperationId: { companyId: actor.companyId, driverId: actor.driverId, clientOperationId: d.clientOperationId } }
-      });
-      if (receipt?.entityId) {
-        const existingAdv = await this.db.driverAdvance.findUnique({ where: { id: receipt.entityId } });
-        if (existingAdv) return existingAdv;
-      }
-    }
-
-    const row = await this.db.$transaction(async tx => {
+    const row = await inTransaction(this.db, claim, async tx => {
       const seq = await nextDocumentNumber(tx, actor.companyId, 'ADVANCE', { branchId: trip.branchId, branchCode: trip.branch.code });
       const created = await tx.driverAdvance.create({
         data: {
@@ -1559,19 +1549,13 @@ export class DriverAppService {
 
   private async reportIncidentInternal(actor: Actor & { driverId: string }, body: unknown) {
     const d = parse(driverIncidentSchema, body);
+    return runIdempotent(this.db, actor, `DRIVER_INCIDENT:${actor.driverId}`, d.clientOperationId, { ...d }, claim => this.createDriverIncident(actor, d, claim));
+  }
+
+  private async createDriverIncident(actor: Actor & { driverId: string }, d: z.infer<typeof driverIncidentSchema>, claim?: IdempotentClaim) {
     const trip = await this.requireAssignedTrip(actor, d.tripId);
 
-    if (d.clientOperationId) {
-      const receipt = await this.db.mobileSyncReceipt.findUnique({
-        where: { companyId_driverId_clientOperationId: { companyId: actor.companyId, driverId: actor.driverId, clientOperationId: d.clientOperationId } }
-      });
-      if (receipt?.entityId) {
-        const existingInc = await this.db.operationalIncident.findUnique({ where: { id: receipt.entityId } });
-        if (existingInc) return existingInc;
-      }
-    }
-
-    const row = await this.db.$transaction(async tx => {
+    const row = await inTransaction(this.db, claim, async tx => {
       const seq = await nextDocumentNumber(tx, actor.companyId, 'INCIDENT', { branchId: trip.branchId, branchCode: trip.branch.code });
       const created = await tx.operationalIncident.create({
         data: {
@@ -1657,6 +1641,10 @@ export class DriverAppService {
       const prior = await this.db.mobileSyncReceipt.findUnique({
         where: { companyId_driverId_clientOperationId: { companyId: actor.companyId, driverId: actor.driverId, clientOperationId: op.clientOperationId } }
       });
+      if (prior && prior.status !== 'APPLIED') {
+        results.push({ clientOperationId: op.clientOperationId, status: prior.status === 'CONFLICT' ? 'CONFLICT' : 'REJECTED', message: prior.message || 'Operation was rejected previously' });
+        continue;
+      }
       if (prior) {
         results.push({ clientOperationId: op.clientOperationId, status: 'DUPLICATE', entityId: prior.entityId || undefined, message: 'Operation already applied previously' });
         continue;
@@ -1693,8 +1681,8 @@ export class DriverAppService {
           entityType = 'INCIDENT'; entityId = r.id; payloadOut = { id: r.id, incidentNumber: r.incidentNumber };
         }
 
-        await this.db.mobileSyncReceipt.create({
-          data: {
+        await this.db.mobileSyncReceipt.createMany({
+          data: [{
             companyId: actor.companyId,
             driverId: actor.driverId,
             clientOperationId: op.clientOperationId,
@@ -1704,10 +1692,13 @@ export class DriverAppService {
             status: 'APPLIED',
             httpStatus: 200,
             responsePayload: payloadOut as Prisma.InputJsonValue
-          }
+          }],
+          skipDuplicates: true
         });
         results.push({ clientOperationId: op.clientOperationId, status: 'APPLIED', entityId });
       } catch (err: any) {
+        // A database outage says nothing about the operation, so the device must keep it and retry
+        if (isTransientDatabaseError(err)) throw err;
         const httpStatus = err instanceof HttpException ? err.getStatus() : 400;
         const status: 'CONFLICT' | 'REJECTED' = (httpStatus === 409 || httpStatus === 404) ? 'CONFLICT' : 'REJECTED';
         const msg = err instanceof Error ? err.message : 'Operation failed validation';

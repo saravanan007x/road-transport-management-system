@@ -34,6 +34,7 @@ import { nextDocumentNumber, recordActivity } from './sequences';
 import { calculateFreight, formatMoney, toMicros } from './pricing';
 import { getStorageProvider, sanitizeFilename, scanUploadedBuffer, sha256Hex, validateDocumentFile } from './storage';
 import { recordAuthFailure, recordAuthLockout, recordQuarantinedUpload } from './logger';
+import { inTransaction, lockRows } from './idempotency';
 import { MailService } from './mail';
 import { PaymentsService } from './payments';
 import { calculateOnTimeDelivery } from './analytics';
@@ -2111,6 +2112,11 @@ export class CustomerPortalService {
         status: 'PENDING_VERIFICATION',
         submittedByUserId: ca.id
       }
+    }).catch(e => {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        throw new ConflictException('A payment report with this reference number has already been submitted');
+      }
+      throw e;
     });
     await this.notifyTransporterOffice(ca.companyId, null, `Customer payment reported (${d.paymentReference})`, `Amount INR ${d.amount} pending finance verification.`, 'customer_payment_report', report.id);
     return report;
@@ -2599,54 +2605,61 @@ export class CustomerPortalService {
     requirePermission(actor, 'payments.write');
     checkUuid(id);
     const d = parse(adminVerifyPaymentSchema, body);
-    const report = await this.db.customerPaymentReport.findFirst({
-      where: { id, companyId: actor.companyId },
-      include: { customer: true, invoice: true }
-    });
-    if (!report) throw new NotFoundException();
-    if (report.status !== 'PENDING_VERIFICATION') throw new ConflictException('Payment report has already been processed');
 
-    if (d.status === 'REJECTED') {
-      const rejected = await this.db.customerPaymentReport.update({
-        where: { id: report.id },
-        data: { status: 'REJECTED', verifiedById: actor.id, verifiedAt: new Date(), verificationNotes: d.verificationNotes || 'Rejected by finance' }
-      });
-      await this.notifyCustomerUsers(actor.companyId, report.customerId, `Payment report ${report.paymentReference} rejected`, d.verificationNotes || 'Could not verify bank reference.', 'payment_report', report.id);
-      return rejected;
-    }
+    // The report is locked before its status is read, and the receipt is posted in the same transaction,
+    // so concurrent approvals cannot post twice and a failure cannot leave a receipt without a verified report.
+    const { report, payment } = await inTransaction(this.db, undefined, async tx => {
+      await lockRows(tx, 'CustomerPaymentReport', actor.companyId, [id]);
+      const pending = await tx.customerPaymentReport.findFirst({ where: { id, companyId: actor.companyId }, include: { customer: true, invoice: true } });
+      if (!pending) throw new NotFoundException();
+      if (pending.status !== 'PENDING_VERIFICATION') throw new ConflictException('Payment report has already been processed');
 
-    if (!d.cashBankAccountId) throw new BadRequestException('cashBankAccountId is required to verify and post a customer payment');
-    const branchId = report.invoice?.branchId || report.customer.branchId || (await this.db.branch.findFirst({ where: { companyId: actor.companyId, active: true } }))?.id;
-    if (!branchId) throw new BadRequestException('No active branch available for payment posting');
-
-    // Reuse existing Phase 4 PaymentsService to post genuine PaymentTransaction + invoice allocation + balanced ledger journal!
-    const payment = await this.payments.create({
-      branchId,
-      direction: 'RECEIPT',
-      partyType: 'CUSTOMER',
-      customerId: report.customerId,
-      cashBankAccountId: d.cashBankAccountId,
-      paymentMethod: report.paymentMethod,
-      paymentDate: report.paymentDate.toISOString(),
-      referenceNumber: report.paymentReference,
-      amount: report.amount.toString(),
-      externalExecutionStatus: 'VERIFIED_EXTERNALLY',
-      notes: `Verified customer portal payment report (${report.paymentReference}). ${d.verificationNotes || ''}`.trim(),
-      allocations: report.invoiceId ? [{ invoiceId: report.invoiceId, amount: report.amount.toString() }] : []
-    }, actor);
-
-    const verified = await this.db.customerPaymentReport.update({
-      where: { id: report.id },
-      data: {
-        status: 'VERIFIED',
-        verifiedById: actor.id,
-        verifiedAt: new Date(),
-        verificationNotes: d.verificationNotes || 'Verified and reconciled against bank/cash account',
-        paymentTransactionId: payment.id
+      if (d.status === 'REJECTED') {
+        const rejected = await tx.customerPaymentReport.update({
+          where: { id },
+          data: { status: 'REJECTED', verifiedById: actor.id, verifiedAt: new Date(), verificationNotes: d.verificationNotes || 'Rejected by finance' }
+        });
+        return { report: rejected, payment: null };
       }
+
+      if (!d.cashBankAccountId) throw new BadRequestException('cashBankAccountId is required to verify and post a customer payment');
+      const branchId = pending.invoice?.branchId || pending.customer.branchId || (await tx.branch.findFirst({ where: { companyId: actor.companyId, active: true } }))?.id;
+      if (!branchId) throw new BadRequestException('No active branch available for payment posting');
+
+      // Reuse existing Phase 4 PaymentsService to post genuine PaymentTransaction + invoice allocation + balanced ledger journal!
+      const posted = await this.payments.createInTransaction(tx, {
+        branchId,
+        direction: 'RECEIPT',
+        partyType: 'CUSTOMER',
+        customerId: pending.customerId,
+        cashBankAccountId: d.cashBankAccountId,
+        paymentMethod: pending.paymentMethod,
+        paymentDate: pending.paymentDate.toISOString(),
+        referenceNumber: pending.paymentReference,
+        amount: pending.amount.toString(),
+        externalExecutionStatus: 'VERIFIED_EXTERNALLY',
+        notes: `Verified customer portal payment report (${pending.paymentReference}). ${d.verificationNotes || ''}`.trim(),
+        allocations: pending.invoiceId ? [{ invoiceId: pending.invoiceId, amount: pending.amount.toString() }] : []
+      }, actor);
+      const verified = await tx.customerPaymentReport.update({
+        where: { id },
+        data: {
+          status: 'VERIFIED',
+          verifiedById: actor.id,
+          verifiedAt: new Date(),
+          verificationNotes: d.verificationNotes || 'Verified and reconciled against bank/cash account',
+          paymentTransactionId: posted.id
+        }
+      });
+      return { report: verified, payment: posted };
     });
+
+    if (!payment) {
+      await this.notifyCustomerUsers(actor.companyId, report.customerId, `Payment report ${report.paymentReference} rejected`, d.verificationNotes || 'Could not verify bank reference.', 'payment_report', report.id);
+      return report;
+    }
     await this.notifyCustomerUsers(actor.companyId, report.customerId, `Payment ${report.paymentReference} verified`, `Receipt ${payment.voucherNumber} posted for INR ${report.amount}.`, 'payment_report', report.id);
-    return { report: verified, payment };
+    return { report, payment };
   }
 
   async adminGetTicket(id: string, actor: Actor) {

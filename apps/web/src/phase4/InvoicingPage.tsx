@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Download, FileText, Plus, Search, X } from 'lucide-react';
-import { api } from '../api';
+import { api, apiOnce } from '../api';
 import { fmtDate, fmtMoney, Me, Row, StatusBadge } from '../phase2/shared';
 
 export function InvoicingPage({ me, branchId, mode }: { me: Me; branchId: string; mode: 'invoices' | 'notes' }) {
@@ -44,9 +44,8 @@ export function InvoicingPage({ me, branchId, mode }: { me: Me; branchId: string
     e.preventDefault();
     setError('');
     try {
-      const row = await api('/invoices', {
+      const row = await apiOnce('/invoices', {
         method: 'POST',
-        headers: { 'Idempotency-Key': `ui-inv-${Date.now()}` },
         body: JSON.stringify({
           branchId: form.branchId,
           customerId: form.customerId,

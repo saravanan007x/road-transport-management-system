@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { Db } from './db';
 import { Actor, actorFromRequest, branchWhere, checkUuid, requireBranch, requirePermission } from './security';
 import { nextDocumentNumber, recordActivity } from './sequences';
+import { lockRows } from './idempotency';
 import { formatMoney, mulMicros, toMicros } from './pricing';
 import { assertMakerChecker, postJournal } from './ledger';
 
@@ -718,6 +719,7 @@ export class MaintenanceService {
     requirePermission(actor, 'expenses.approve');
     checkUuid(id);
     return this.db.$transaction(async tx => {
+      await lockRows(tx, 'MaintenanceWorkOrder', actor.companyId, [id]);
       const wo = await tx.maintenanceWorkOrder.findFirst({ where: { id, companyId: actor.companyId }, include: { vehicle: true, workshop: true } });
       if (!wo) throw new NotFoundException();
       requireBranch(actor, wo.branchId);

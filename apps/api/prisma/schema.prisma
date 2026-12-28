@@ -1416,6 +1416,7 @@ model IdempotencyKey {
   company Company @relation(fields:[companyId],references:[id])
   key String
   operation String
+  requestHash String?
   responseStatus Int
   responseBody Json
   createdAt DateTime @default(now())
@@ -2410,7 +2411,7 @@ model CustomerPaymentReport {
   verifiedById String?
   verifiedAt DateTime?
   verificationNotes String?
-  paymentTransactionId String?
+  paymentTransactionId String? @unique
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@unique([companyId,customerId,paymentReference])

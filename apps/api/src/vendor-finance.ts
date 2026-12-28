@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { Db } from './db';
 import { Actor, actorFromRequest, branchWhere, checkUuid, requireBranch, requirePermission } from './security';
 import { nextDocumentNumber, recordActivity } from './sequences';
+import { lockRows } from './idempotency';
 import { formatMoney, pctOf, toMicros } from './pricing';
 import { assertMakerChecker, postJournal } from './ledger';
 import { generateVoucherPdf } from './pdf';
@@ -162,22 +163,23 @@ export class VendorFinanceService {
   async amendHire(id: string, body: unknown, actor: Actor) {
     requirePermission(actor, 'hire.write');
     checkUuid(id);
-    const prior = await this.db.vehicleHireAgreement.findFirst({ where: { id, companyId: actor.companyId } });
-    if (!prior) throw new NotFoundException();
-    requireBranch(actor, prior.branchId);
-    if (prior.status === 'SETTLED' || prior.status === 'CANCELLED') throw new BadRequestException('Cannot amend settled or cancelled agreement');
-    const d = parse(amendHireSchema, body);
-    const baseM = toMicros(d.baseHireAmount ?? prior.baseHireAmount.toString());
-    const addM = toMicros(d.additionalCharges ?? prior.additionalCharges.toString());
-    const detM = toMicros(d.detentionAmount ?? prior.detentionAmount.toString());
-    const extM = toMicros(d.extraCharges ?? prior.extraCharges.toString());
-    const discM = toMicros(d.discountAmount ?? prior.discountAmount.toString());
-    const dedM = toMicros(d.deductionAmount ?? prior.deductionAmount.toString());
-    if (dedM > 0n && !(d.deductionReason || prior.deductionReason)) throw new BadRequestException('Deduction reason is required');
-    const totalM = baseM + addM + detM + extM - discM - dedM;
-    const history = [...(Array.isArray(prior.amendments) ? (prior.amendments as any[]) : []), { at: new Date().toISOString(), by: actor.name, reason: d.reason, previousTotal: prior.agreedTotal.toString(), newTotal: formatMoney(totalM) }];
-
     return this.db.$transaction(async tx => {
+      await lockRows(tx, 'VehicleHireAgreement', actor.companyId, [id]);
+      const prior = await tx.vehicleHireAgreement.findFirst({ where: { id, companyId: actor.companyId } });
+      if (!prior) throw new NotFoundException();
+      requireBranch(actor, prior.branchId);
+      if (prior.status === 'SETTLED' || prior.status === 'CANCELLED') throw new BadRequestException('Cannot amend settled or cancelled agreement');
+      const d = parse(amendHireSchema, body);
+      const baseM = toMicros(d.baseHireAmount ?? prior.baseHireAmount.toString());
+      const addM = toMicros(d.additionalCharges ?? prior.additionalCharges.toString());
+      const detM = toMicros(d.detentionAmount ?? prior.detentionAmount.toString());
+      const extM = toMicros(d.extraCharges ?? prior.extraCharges.toString());
+      const discM = toMicros(d.discountAmount ?? prior.discountAmount.toString());
+      const dedM = toMicros(d.deductionAmount ?? prior.deductionAmount.toString());
+      if (dedM > 0n && !(d.deductionReason || prior.deductionReason)) throw new BadRequestException('Deduction reason is required');
+      const totalM = baseM + addM + detM + extM - discM - dedM;
+      const history = [...(Array.isArray(prior.amendments) ? (prior.amendments as any[]) : []), { at: new Date().toISOString(), by: actor.name, reason: d.reason, previousTotal: prior.agreedTotal.toString(), newTotal: formatMoney(totalM) }];
+
       const updated = await tx.vehicleHireAgreement.update({
         where: { id },
         data: {
@@ -201,10 +203,13 @@ export class VendorFinanceService {
   async approveHire(id: string, actor: Actor) {
     requirePermission(actor, 'hire.approve');
     checkUuid(id);
-    const prior = await this.db.vehicleHireAgreement.findFirst({ where: { id, companyId: actor.companyId } });
-    if (!prior) throw new NotFoundException();
-    requireBranch(actor, prior.branchId);
     return this.db.$transaction(async tx => {
+      await lockRows(tx, 'VehicleHireAgreement', actor.companyId, [id]);
+      const prior = await tx.vehicleHireAgreement.findFirst({ where: { id, companyId: actor.companyId } });
+      if (!prior) throw new NotFoundException();
+      requireBranch(actor, prior.branchId);
+      if (['SETTLED', 'CANCELLED'].includes(prior.status)) throw new BadRequestException(`Cannot approve agreement in status ${prior.status}`);
+
       await assertMakerChecker(tx, actor.companyId, actor, prior.createdById);
       const updated = await tx.vehicleHireAgreement.update({ where: { id }, data: { status: 'APPROVED', approvedById: actor.id, approvedAt: new Date() } });
       await recordActivity(tx, actor, 'HIRE_AGREEMENT', id, 'APPROVE', { fromStatus: prior.status, toStatus: 'APPROVED' });
@@ -256,15 +261,6 @@ export class VendorFinanceService {
       if (cnt !== refHires.length) throw new BadRequestException('Invalid hire agreement reference in vendor bill lines');
     }
 
-    // Prevent duplicate vendor payable for the same hire agreement
-    const hireIds = d.lines.map(l => l.hireAgreementId).filter(Boolean) as string[];
-    if (hireIds.length) {
-      const alreadyBilled = await this.db.vendorBillLine.findFirst({
-        where: { hireAgreementId: { in: hireIds }, vendorBill: { companyId: actor.companyId, status: { not: 'CANCELLED' } } }
-      });
-      if (alreadyBilled) throw new ConflictException('One or more vehicle hire agreements are already billed on an active vendor bill');
-    }
-
     const subtotalM = d.lines.reduce((s, l) => s + toMicros(l.amount), 0n);
     const taxRateM = toMicros(d.taxRatePct);
     const tdsRateM = toMicros(d.tdsRatePct);
@@ -275,6 +271,16 @@ export class VendorFinanceService {
 
     try {
       return await this.db.$transaction(async tx => {
+        // Prevent duplicate vendor payable for the same hire agreement
+        const hireIds = d.lines.map(l => l.hireAgreementId).filter(Boolean) as string[];
+        if (hireIds.length) {
+          await lockRows(tx, 'VehicleHireAgreement', actor.companyId, hireIds);
+          const alreadyBilled = await tx.vendorBillLine.findFirst({
+            where: { hireAgreementId: { in: hireIds }, vendorBill: { companyId: actor.companyId, status: { not: 'CANCELLED' } } }
+          });
+          if (alreadyBilled) throw new ConflictException('One or more vehicle hire agreements are already billed on an active vendor bill');
+        }
+
         const billDate = d.billDate ? new Date(d.billDate) : new Date();
         const seq = await nextDocumentNumber(tx, actor.companyId, 'VENDOR_BILL', { branchId: branch.id, branchCode: branch.code, date: billDate });
         const row = await tx.vendorBill.create({
@@ -323,13 +329,14 @@ export class VendorFinanceService {
   async approveBill(id: string, actor: Actor) {
     requirePermission(actor, 'vendor_bills.approve');
     checkUuid(id);
-    const bill = await this.db.vendorBill.findFirst({ where: { id, companyId: actor.companyId }, include: { lines: true } });
-    if (!bill) throw new NotFoundException();
-    requireBranch(actor, bill.branchId);
-    if (bill.status === 'APPROVED') return bill;
-    if (!['DRAFT', 'PENDING_APPROVAL', 'DISPUTED'].includes(bill.status)) throw new BadRequestException(`Cannot approve bill in status ${bill.status}`);
-
     return this.db.$transaction(async tx => {
+      await lockRows(tx, 'VendorBill', actor.companyId, [id]);
+      const bill = await tx.vendorBill.findFirst({ where: { id, companyId: actor.companyId }, include: { lines: true } });
+      if (!bill) throw new NotFoundException();
+      requireBranch(actor, bill.branchId);
+      if (bill.status === 'APPROVED') return bill;
+      if (!['DRAFT', 'PENDING_APPROVAL', 'DISPUTED'].includes(bill.status)) throw new BadRequestException(`Cannot approve bill in status ${bill.status}`);
+
       await assertMakerChecker(tx, actor.companyId, actor, bill.createdById);
       const subM = toMicros(bill.subtotalAmount.toString());
       const taxM = toMicros(bill.taxAmount.toString());
@@ -350,8 +357,10 @@ export class VendorFinanceService {
         ]
       });
 
-      const updated = await tx.vendorBill.update({ where: { id }, data: { status: 'APPROVED', approvedById: actor.id, approvedAt: new Date() } });
-      await recordActivity(tx, actor, 'VENDOR_BILL', id, 'APPROVE', { fromStatus: bill.status, toStatus: 'APPROVED', note: `Approved net payable ${bill.netPayable}` });
+      // A disputed bill may already have payments against it
+      const nextStatus = toMicros(bill.balanceAmount.toString()) === 0n ? 'PAID' : toMicros(bill.paidAmount.toString()) > 0n ? 'PARTIALLY_PAID' : 'APPROVED';
+      const updated = await tx.vendorBill.update({ where: { id }, data: { status: nextStatus, approvedById: actor.id, approvedAt: new Date() } });
+      await recordActivity(tx, actor, 'VENDOR_BILL', id, 'APPROVE', { fromStatus: bill.status, toStatus: nextStatus, note: `Approved net payable ${bill.netPayable}` });
       return updated;
     });
   }
