@@ -1,8 +1,8 @@
 # Phase 9.3 — Handset Testing, Driver App Hardening and Field Readiness
 
-Date: 28 December 2026. Branch `phase-9.3`, from `phase-9.2` at `b90767f`. CI passed on GitHub for `b813dfd` (9 of 9 jobs); the tracking recovery fixes after it are not pushed. Handset tests continue.
+Date: 28 December 2026. Branch `phase-9.3`, from `phase-9.2` at `b90767f`. CI passed on GitHub for `b813dfd` (9 of 9 jobs); the tracking recovery fixes after it are not pushed. Handset tests were completed on 31 December.
 
-**Driver field readiness: ready for a supervised trial, not for unsupervised use.** On the evening of 28 December a Xiaomi phone with default settings lost up to 73 minutes of tracking. The fix is proven only for a forced close. The MIUI cleaner, the long run, a phone restart and battery saver are untested. **Production: not ready** ([release-readiness.md](release-readiness.md)).
+**Driver field readiness: ready for a supervised trial, not for unsupervised use.** Passed on the real phone: the cleaner, a restart (about 5 minutes' delay) and battery saver, all with Autostart on and battery "No restrictions". With default settings a Xiaomi phone lost up to 73 minutes of tracking, and the 60-minute and 2-hour runs are not done. **Production: not ready** ([release-readiness.md](release-readiness.md)).
 
 Device results: [android-device-test-report.md](android-device-test-report.md). Release steps: [android-release-checklist.md](android-release-checklist.md).
 
@@ -53,7 +53,7 @@ There is no database migration in this phase; the server still has 10.
 | Browser suites | Admin 19 passed, 20 skipped by design; customer 1 passed |
 | `npx expo-doctor` | 18 of 18 |
 | Staging | 8 containers healthy; trial balance equal (₹1,97,208.00 on both sides) |
-| Real phone | See the device report. 42-minute walk passed |
+| Real phone | See the device report. Walk, cleaner, restart, battery saver and POD passed |
 | CI on GitHub for this branch | 9 of 9 jobs passed for `b813dfd` |
 
 | Build | Size | SHA-256 |

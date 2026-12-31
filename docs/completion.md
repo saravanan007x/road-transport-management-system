@@ -140,7 +140,8 @@ Before deploying to a live customer production environment, the deployment team 
 
 
 ### Phase 9.3 — Handset Testing and Driver App Hardening (28 December 2026)
-- **Fixed**: 19 defects, among them duplicate records after a lost answer, no offline start, lost POD photos, 100 m positions, false background tracking after an update, and a camera that opened only once on Android 16. Full list: `docs/phase-9-3.md`.
+- **Fixed**: 20 defects, among them duplicate records after a lost answer, no offline start, lost POD photos, 100 m positions, false background tracking after an update, and a camera that opened only once on Android 16. Full list: `docs/phase-9-3.md`.
 - **Real phone** (Xiaomi, Android 13): sign-in, acceptance, 42 minutes of offline locked-screen tracking and offline expense passed. Scripted tests on an Android 16 emulator cover the rest of the workflow.
-- **Not executed**: 60-minute and 2-hour tracking, driving, phone restart, battery saver, POD on the phone.
+- **31 December, real phone**: cleaner, restart (about 5 minutes' delay), battery saver and camera POD with signature passed.
+- **Not executed**: 60-minute and 2-hour tracking runs.
 - **Decision**: driver app ready for a supervised trial; **production NOT READY**.

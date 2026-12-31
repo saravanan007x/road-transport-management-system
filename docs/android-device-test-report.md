@@ -1,6 +1,6 @@
 # Android Device Test Report — Phase 9.3
 
-Tested 28 December 2026 against the isolated staging stack with fictional trips, customers and drivers. Results from a real phone and from an emulator are kept apart: an emulator shows how the app behaves, not how well GPS, the camera or the battery work.
+Tested 28 and 31 December 2026 against the isolated staging stack with fictional trips, customers and drivers. Results from a real phone and from an emulator are kept apart: an emulator shows how the app behaves, not how well GPS, the camera or the battery work.
 
 ## Devices
 
@@ -34,7 +34,10 @@ Outages were real (cable unplugged) or simulated with [device-test-proxy.mjs](..
 | Forced close with the first recovery fix | FAIL, fixed | The app crashed when Android restarted it: the location library could not read back its own options |
 | Forced close with the corrected fix, Autostart on, battery "No restrictions" | PASS | Tracking and its notification came back by themselves after 30 s; positions reached the server |
 | Second forced close within about a minute | Observed | Android shows "app has stopped" and does not restart tracking. It resumes when the app is opened |
-| MIUI cleaner ("X" in recent apps) with the fix | NOT EXECUTED | The first attempt was not valid: the app had already been stopped by the test above |
+| MIUI cleaner ("X" in recent apps) during tracking, Autostart on, battery "No restrictions" (31 Dec) | PASS | The app was not killed; tracking kept recording. The notification stayed until it was swiped away, which Android allows |
+| Delivery with signature and camera POD photo (31 Dec) | PASS | 20 packages, signature and one photo reached the office; the photo passed the virus scan |
+| Phone restart during tracking (31 Dec) | PASS, delayed | Tracking resumed by itself about 5 minutes after the restart, when MIUI delivered the start-up signal. It was not running at 3 minutes |
+| Battery saver on, unplugged about 27 minutes (31 Dec) | PASS | Battery saver on as confirmed by the device owner. About one position per 150 m while moving, including with the screen off; all uploaded on reconnect |
 | Expense with receipt photo, offline | PASS | ₹150 saved, survived closing the app, uploaded once with one clean-scanned photo and its original time |
 | App killed offline and reopened | PASS | Signed in, trip readable from the saved copy, marked as saved; tracking restarted |
 | "Last synced" while records waited | FAIL, fixed | Showed a time although nothing had been sent |
@@ -76,11 +79,10 @@ A driver gets 404 for another driver's trip and cannot write to it; 403 for trip
 
 | Test | Needs |
 |---|---|
-| 60-minute and 2-hour tracking; driving speed | The phone carried in a vehicle by a passenger |
-| Phone restart during a trip | The device owner |
-| Battery saver on; the MIUI cleaner with the fix; whether the fix works without Autostart | The device owner |
+| 60-minute and 2-hour continuous tracking; a measured driving run | The phone carried in a vehicle by a passenger |
+| Restart, battery saver and the MIUI cleaner with default settings (Autostart off) | The device owner. All passing results used Autostart on and "No restrictions" |
 | Permission withdrawn, precise/approximate choice, completion and deactivation on the real phone | The device owner. Passed on the emulator |
-| POD photo, signature, gallery and incident photo on the real phone | The device owner. Only the receipt photo was taken there |
+| Gallery and incident photo on the real phone | The device owner. Camera POD, signature and receipt photo were taken there |
 | Fingerprint unlock | An enrolled finger |
 | Password recovery by email; activation with an emailed token | A mail server on staging |
 | Mobile data and Wi-Fi switching | An HTTPS staging address the phone can reach without USB |
@@ -91,6 +93,6 @@ A driver gets 404 for another driver's trip and cannot write to it; 403 for trip
 
 - An offline phone keeps recording after the office completes a trip, until it reconnects. The server then refuses those positions.
 - A parked phone with the app closed uploads waiting records with its next recorded position, or when the app is opened.
-- After a phone restart, tracking resumes at the latest when the app is opened.
+- After a phone restart, tracking resumed after about 5 minutes on the test phone, or at once when the app is opened.
 - The app has no alert for a newly assigned trip; the driver must open it.
 - Activation tokens are long. The office should send them in a form the driver can copy.
